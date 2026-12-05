@@ -24,6 +24,55 @@ test, typecheck, build, and CNN-smoke checks when updating this toolchain.
 
 ---
 
+## 2026-12-04 — Next experiment in order of priority
+
+The [matched curve and replays](test_history.md#2026-12-04--full-board-plateau-and-single-action-replays)
+put a short-horizon capture predictor ahead of the full-grid T6 run.
+The following experiments are proposed. Keep the shipped linear preset.
+
+1. Freeze a baseline trained for 102,958 steps. Collect decisions from
+   complete games on new training seeds, including wins and safe corridor
+   moves. Branch every legal action at sampled states and follow the
+   baseline for eight ticks. Label capture within that window. Count all
+   simulator steps. Split by whole game seed before branching. Keep the
+   realized future, RNG state and seed out of model inputs.
+2. Compare two small nonlinear predictors with identical labels and
+   budgets. Give one the existing nine action features. Add a local maze
+   patch, power pellets, ghost positions, headings and visible mode
+   information to the other. Measure missed captures and false warnings
+   on naturally distributed validation games. A gain with the same inputs
+   would favor changing the learning objective or model before the encoder.
+3. Use validation games to set a warning threshold. Keep the baseline
+   choice unless it looks dangerous and a safer legal move exists. Evaluate
+   whole games with repeated interventions. Include a random override at
+   a matched rate as a control. Track previously won games lost, timeouts,
+   pellets left on losses and wins by panel. If prediction works offline
+   but play regresses, collect trajectories from the modified policy and
+   relabel before increasing model size.
+4. Freeze settings and compare five paired training seeds on unseen
+   panels. Report paired win differences with uncertainty across both
+   training and game seeds, pooled worst panel, total simulator steps and
+   wall time. Give the baseline the same total step budget too. Promote
+   only a reproducible win gain without a worst-panel regression and
+   synchronize GUI and bench defaults. If local inputs fail, test wider
+   spatial context and repeat the corrected T6 throughput smoke before
+   committing to full-grid training.
+
+---
+
+## 2026-11-27 learning plateau follow-up
+
+Evaluation now runs on separate full-board environments, and the GUI and
+bare bench share the full-board linear preset. The next-exit arrival margin
+improved the single-seed screen but fell from 38.4% to 35.2% mean wins across
+five training seeds on fresh panels. Its pooled worst panel fell from 33.6%
+to 24.0%. Keep the nine-weight linear policy as the reference and the corridor
+feature opt-in. See [test history](test_history.md#2026-11-27--corridor-exit-arrival-margin)
+for the paired results. The full-grid T6 research track remains the next
+training-quality investigation.
+
+---
+
 ## 2026-07-21 correctness follow-up
 
 The full review is in `CODE_REVIEW_2026-07-21.md`. Its high-priority findings

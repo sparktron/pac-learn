@@ -10,6 +10,9 @@ const baseProps: TelemetryPanelProps = {
   lengths: [5, 6, 7],
   epsilons: [0.5, 0.4, 0.3],
   curEpsilon: 0.3,
+  trainingWins: 1,
+  greedyEval: null,
+  onEvaluate: () => {},
   timeRange: 120,
   setTimeRange: () => {},
 };
@@ -26,6 +29,15 @@ describe('TelemetryPanel', () => {
     render(<TelemetryPanel {...baseProps} />);
     expect(screen.getByText('0.300')).toBeInTheDocument(); // curEpsilon, fmtNum(_, 3)
     expect(screen.getByText('30')).toBeInTheDocument();     // last score
+  });
+
+  test('shows separate training and full-board greedy wins', () => {
+    const onEvaluate = vi.fn();
+    render(<TelemetryPanel {...baseProps} greedyEval={{ wins: 18, games: 50, episode: 3 }} onEvaluate={onEvaluate} />);
+    expect(screen.getByText('Exploratory training wins 1/3')).toBeInTheDocument();
+    expect(screen.getByText('Full-board greedy wins 18/50 at episode 3')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Evaluate 50 full-board games' }));
+    expect(onEvaluate).toHaveBeenCalledOnce();
   });
 
   test('time-range pills reflect and change the selection', () => {

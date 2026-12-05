@@ -5,9 +5,10 @@
  *   npx vite-node scripts/overnight-bench.ts -- [options]
  *
  * Algorithm selection:
- *   algorithm=<tabular|linear> algorithm type (default: tabular)
+ *   algorithm=<tabular|linear> algorithm type (default: linear)
  *     tabular: discrete Q-table with bucketed state features (~120k states)
  *     linear:  linear approximation with continuous distance features (9 weights)
+ *   corridorExitFeature=<0|1> experimental tenth linear feature (default: 0)
  *
  * Q-learning options:
  *   alpha=<f>              learning rate (default: 0.1 tabular, 0.02 linear)
@@ -68,6 +69,8 @@
  *                          generalizes from one fit to the default panel.
  *   snapshotEvery=<sec>    policy snapshot interval (default: 600; 0=off)
  *   episodes=<n>           stop after N episodes (default: Infinity)
+ *   trainingSteps=<n>      stop after N environment steps (default: Infinity)
+ *   evalCaptureAudit=<0|1> replay captures to test every legal final action (default: 0)
  *   durationMin=<n>        stop after N minutes (default: Infinity)
  *   endgameCurriculum=<f>  probability of starting an episode in an endgame
  *                          state (0-1, default: 0 = off). When triggered, the
@@ -84,8 +87,9 @@
  */
 import { mkdirSync, writeFileSync, appendFileSync, readFileSync, renameSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 
-import { PacmanEnvironment } from '../src/env/environment';
+import { PacmanEnvironment, defaultParams } from '../src/env/environment';
 import {
   observationKey,
   observationKeyToString,
@@ -95,12 +99,12 @@ import { DEFAULT_EVAL_TIE_BREAK, QLearningAgent, type GreedyTieBreak, type Seria
 import {
   LinearQLearningAgent,
   extractFeatures,
-  NUM_FEATURES,
   type SerializedLinearPolicy,
 } from '../src/rl/linearQlearning';
 import { TrainingController } from '../src/rl/trainingController';
 import { inferTermReason, percentile } from '../src/rl/benchMetrics';
 import { REWARD_PRESETS, type RewardConfig } from '../src/rl/rewardPresets';
+import { DEFAULT_TRAINING_PRESET, initializeTrainingEpisode } from '../src/rl/trainingPreset';
 import { SeededRng } from '../src/engine/prng';
 import { DIRECTIONS, type Action } from '../src/engine/types';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
@@ -154,9 +158,9 @@ const num = (k: string, def: number): number => {
 // for the empirical notes on why 'default' is the only win-converging preset.
 
 // ---------- arg parsing ----------
-const mazeId       = arg('maze', 'pacman-classic');
-const numGhosts    = num('ghosts', 2);
-const pacRegionGrid = num('pacRegionGrid', 1);
+const mazeId       = arg('maze', defaultParams.mazeId);
+const numGhosts    = num('ghosts', defaultParams.numGhosts);
+const pacRegionGrid = num('pacRegionGrid', defaultParams.pacRegionGrid);
 if (pacRegionGrid !== 1 && pacRegionGrid !== 3) {
   console.error(`[abort] pacRegionGrid=${pacRegionGrid} must be 1 or 3`);
   process.exit(1);
@@ -167,23 +171,23 @@ if (pacRegionGrid !== 1 && pacRegionGrid !== 3) {
 // then 800) capped episodes below what the GUI used, so overnight runs didn't
 // reflect the in-app environment. Earlier 400 made winning structurally
 // impossible (0 wins across 1.13M episodes — agent died before the last cluster).
-const maxSteps     = num('maxSteps', 1000);
-const ghostSpeed   = num('ghostSpeed', 0.95);
-const captureRules = arg('capture', 'tile') as 'tile' | 'touch';
+const maxSteps     = num('maxSteps', defaultParams.maxEpisodeSteps);
+const ghostSpeed   = num('ghostSpeed', defaultParams.ghostSpeed);
+const captureRules = arg('capture', defaultParams.captureRules) as 'tile' | 'touch';
 const powerPellets = ((): boolean => {
   // Strict boolean parse so powerPellets=0 / powerPellets=off / typos don't
   // silently enable power pellets via the prior "anything-but-false" rule.
-  const v = arg('powerPellets', 'true').toLowerCase();
+  const v = arg('powerPellets', String(defaultParams.enablePowerPellets)).toLowerCase();
   if (v === 'true'  || v === '1' || v === 'yes' || v === 'on')  return true;
   if (v === 'false' || v === '0' || v === 'no'  || v === 'off') return false;
   console.error(`[abort] powerPellets=${v} unrecognized (use true/false)`);
   process.exit(1);
 })();
-const illegalMove  = arg('illegalMove', 'stay') as 'stay' | 'noop';
+const illegalMove  = arg('illegalMove', defaultParams.illegalMoveMode) as 'stay' | 'noop';
 // 'default' preset is empirically better: winBonus=1000 vs pellet-collection's 300.
 // pellet-collection got 0% wins over 14M episodes; default got wins within 1 hour.
-const presetName   = arg('preset', 'default');
-const presetBase   = REWARD_PRESETS[presetName] ?? REWARD_PRESETS['default'];
+const presetName   = arg('preset', DEFAULT_TRAINING_PRESET.rewardPreset);
+const presetBase   = REWARD_PRESETS[presetName] ?? REWARD_PRESETS[DEFAULT_TRAINING_PRESET.rewardPreset];
 const preset: RewardConfig = {
   ...presetBase,
   stepPenalty: num('stepPenalty', presetBase.stepPenalty),
@@ -208,12 +212,18 @@ if (preset.potentialShapingGamma < 0 || preset.potentialShapingGamma > 1) {
 }
 
 // Algorithm selection
-const algorithmName = arg('algorithm', 'tabular');
+const algorithmName = arg('algorithm', DEFAULT_TRAINING_PRESET.algorithm);
 if (algorithmName !== 'tabular' && algorithmName !== 'linear') {
   console.error(`[abort] algorithm=${algorithmName} unrecognized (use tabular or linear)`);
   process.exit(1);
 }
 const algorithm = algorithmName as 'tabular' | 'linear';
+const corridorFlag = arg('corridorExitFeature', '0');
+if (!['0', '1'].includes(corridorFlag) || (corridorFlag === '1' && algorithm !== 'linear')) {
+  console.error('[abort] corridorExitFeature must be 0 or 1 and requires algorithm=linear when enabled');
+  process.exit(1);
+}
+const corridorExitFeature = corridorFlag === '1';
 const hyperDefaults = algorithm === 'linear' ? LINEAR_HYPER_DEFAULTS : TABULAR_HYPER_DEFAULTS;
 console.log(`[setup] using ${algorithm} Q-learning`);
 
@@ -255,7 +265,7 @@ const endgameBucketThreshold = num(
 // keeps that behavior exactly; a tabular-agent-only knob, ignored by linear.
 const epsilonMinDecay = num('epsMinDecay', 1);
 const epsilonMinFloor = num('epsMinFloor', epsilonMin);
-const seed         = num('seed', 7);
+const seed         = num('seed', DEFAULT_TRAINING_PRESET.seed);
 const loadPath     = args.get('loadPolicy');
 const outDir       = resolve(arg('outDir', './bench-out'));
 const reportEvery  = num('reportEvery', 60);
@@ -265,6 +275,13 @@ const evalEvery    = num('evalEvery', 2000);
 // detect. 200 quarters that to ~50 points, enough resolution to distinguish
 // signal from noise. Cost: ~30s per eval pass instead of ~5s.
 const evalEpisodes = num('evalEpisodes', 200);
+const captureAuditFlag = arg('evalCaptureAudit', '0');
+if (!Number.isInteger(evalEpisodes) || evalEpisodes <= 0 || !Number.isInteger(evalEvery) || evalEvery < 0
+  || !['0', '1'].includes(captureAuditFlag)) {
+  console.error('[abort] expected positive evalEpisodes, nonnegative integer evalEvery and evalCaptureAudit=0 or 1');
+  process.exit(1);
+}
+const evalCaptureAudit = captureAuditFlag === '1';
 // Held-out evaluation panels. Every eval pass replays each panel: panel `b`
 // runs `evalEpisodes` games seeded `b + i`. Historically there was exactly one
 // hardcoded panel at 1_000_000, so every result in test_history.md is a score
@@ -322,12 +339,18 @@ const snapshotEvery= num('snapshotEvery', 600);
 const diagnosticLog = ['true', '1', 'yes', 'on'].includes(arg('diagnosticLog', 'false').toLowerCase());
 const diagnosticLogPath = resolve(arg('diagnosticLogPath', './notebooklm_diagnostics/failure_simulation_log.txt'));
 const maxEpisodes  = num('episodes', diagnosticLog ? 1 : Number.POSITIVE_INFINITY);
+const trainingStepLimit = num('trainingSteps', Number.POSITIVE_INFINITY);
+if (args.has('trainingSteps') && (!Number.isInteger(trainingStepLimit) || trainingStepLimit <= 0)) {
+  console.error('[abort] trainingSteps must be a positive integer');
+  process.exit(1);
+}
 const maxDurationMs= num('durationMin', Number.POSITIVE_INFINITY) * 60_000;
-// Curriculum: % of episodes starting in endgame (10-25% pellets remaining).
-// Validated via sweep-01→sweep-02→final-1hr: 0.90 is optimal (0.3355% win rate).
-// 0.80-0.95 all good (0.29-0.33%), but 0.90 peak. Beyond 0.95 drops to 0.15-0.29%.
-// Sweet spot: aggressive endgame exposure without overfitting.
-const endgameCurriculum = num('endgameCurriculum', 0.90);
+// Full-board starts match the in-app trainer. Historical curriculum runs can opt in.
+const endgameCurriculum = num('endgameCurriculum', DEFAULT_TRAINING_PRESET.endgameCurriculum);
+if (endgameCurriculum < 0 || endgameCurriculum > 1) {
+  console.error('[abort] endgameCurriculum must be in [0, 1]');
+  process.exit(1);
+}
 // D9: target-network sync interval for the linear agent's TD bootstrap (see
 // linearQlearning.ts header). Ignored by the tabular agent. 0 = disabled
 // (bootstraps off the live weights, the pre-D9 behavior).
@@ -351,7 +374,7 @@ writeFileSync(episodesCsv, 'episode,score,length,epsilon,qTableSize,stepsPerSec,
 // readers. Sentinel-rate diagnostics are appended after it.
 writeFileSync(
   evalsCsv,
-  'episode,avgScore,stdScore,avgLength,winRate,wins,minPelletsLeft,pl_p5,pl_p25,pl_p50,pl_p75,pl_p95,panel,pelletSentinelRate,pelletSentinelB0,pelletSentinelB1,pelletSentinelB2,pelletSentinelB3,pelletSentinelB4\n',
+  'episode,avgScore,stdScore,avgLength,winRate,wins,minPelletsLeft,pl_p5,pl_p25,pl_p50,pl_p75,pl_p95,panel,pelletSentinelRate,pelletSentinelB0,pelletSentinelB1,pelletSentinelB2,pelletSentinelB3,pelletSentinelB4,trainingSteps,captures,unavoidableCaptures\n',
 );
 
 // ---------- setup ----------
@@ -366,8 +389,10 @@ env.setParams({
   enablePowerPellets: powerPellets,
   illegalMoveMode: illegalMove,
   reward: preset,
+  corridorExitFeature,
 });
-env.reset(seed);
+const rng = new SeededRng(seed);
+initializeTrainingEpisode(env, seed, rng, endgameCurriculum);
 
 // Instantiate appropriate agent type
 type Agent = QLearningAgent | LinearQLearningAgent;
@@ -380,7 +405,7 @@ if (algorithm === 'linear') {
     lambda: 0, // L2 regularization off by default
     targetSyncSteps,
     nStep,
-  });
+  }, corridorExitFeature);
 } else {
   agent = new QLearningAgent({
     alpha, gamma, epsilon, epsilonDecay, epsilonMin,
@@ -474,10 +499,15 @@ const writeSummary = (reason: string): void => {
   const mean   = (arr: number[]): number => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
   writeFileSync(summaryPath, JSON.stringify({
     reason,
-    config: { algorithm, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) },
+    config: { algorithm, corridorExitFeature, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) },
     elapsedSec: (Date.now() - startedAt) / 1000,
     episodes,
     totalSteps,
+    finalGreedyEval: panelWinRates.length === 0 ? null : {
+      gamesPerPanel: evalEpisodes,
+      meanWinRate: panelWinRates.reduce((total, rate) => total + rate, 0) / panelWinRates.length,
+      worstPanelWinRate: Math.min(...panelWinRates),
+    },
     qTableSize: getAgentSize(),
     epsilon: agent.hyper.epsilon,
     trainingWins: totalWins,            // # training episodes that hit pelletsLeft=0
@@ -488,19 +518,6 @@ const writeSummary = (reason: string): void => {
     meanLenLast1000: mean(tail(lens, 1000)),
   }, null, 2));
 };
-
-let shuttingDown = false;
-const shutdown = (sig: string) => {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  process.stdout.write(`\n[${sig}] flushing policy + summary...\n`);
-  writePolicy();
-  writeSummary(sig);
-  process.stdout.write(`[${sig}] wrote ${policyPath} and ${summaryPath}\n`);
-  process.exit(0);
-};
-process.on('SIGINT',  () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 const fmt = (n: number, p = 2): string => Number.isFinite(n) ? n.toFixed(p) : String(n);
 const report = (force = false): void => {
@@ -543,8 +560,6 @@ console.log(`[init] training started — press Ctrl-C to stop and save.`);
 
 // We replicate trainingController.singleStep manually so we can drive the loop
 // at maximum speed without rAF and without DOM-y options.
-const rng = new SeededRng(seed);
-let episodeSeed = seed;
 
 // inferTermReason + percentile now live in src/rl/benchMetrics.ts (D8.4) so they
 // are typechecked and unit-tested. maxSteps is passed explicitly at the call site.
@@ -617,7 +632,7 @@ const stepOnce = (): boolean => {
   const nearestGhost = ghostsBefore.length
     ? Math.min(...ghostsBefore.map((g) => manhattanWrapX(pacBefore, g, env.world.width)))
     : null;
-  const nearestPellet = nearestPelletDistance();
+  const nearestPellet = diagnosticLog ? nearestPelletDistance() : null;
   const actionSource = epsForDecision > 0 && (randomDraws[0] ?? 1) < epsForDecision ? 'random' : 'policy';
   const res = env.step(action);
   const nextLegal = res.done ? [] : env.getLegalActionIndices();
@@ -666,18 +681,7 @@ const stepOnce = (): boolean => {
       `${episodes},${score},${length},${agent.hyper.epsilon.toFixed(6)},${getAgentSize()},${sps.toFixed(0)},${pelletsLeft},${termReason}\n`,
     );
     episodeStartedAt = Date.now();
-    episodeSeed = rng.int(1_000_000);
-    env.reset(episodeSeed);
-    // Endgame curriculum (3a): with the configured probability, fast-forward
-    // the env into a late-game state (10-25% pellets remaining) so the agent
-    // gets repeated exposure to endgame survival without having to navigate
-    // the full maze first. Only applies during training; eval always uses a
-    // fresh maze (see runEvalPass).
-    if (endgameCurriculum > 0 && rng.next() < endgameCurriculum) {
-      const targetFrac = 0.10 + rng.next() * 0.15; // 10-25% remaining
-      env.clearPelletsTo(targetFrac, () => rng.next());
-      for (const ghost of env.ghosts) ghost.releaseDelay = 0;
-    }
+    initializeTrainingEpisode(env, rng.int(1_000_000), rng, endgameCurriculum);
     if (diagnosticLog) {
       writeFileSync(diagnosticLogPath, `${diagnosticLines.join('\n')}\n`);
       console.log(`[diagnostic] wrote ${diagnosticLogPath}`);
@@ -687,9 +691,6 @@ const stepOnce = (): boolean => {
   return false;
 };
 
-// One greedy-eval panel: `evalEpisodes` deterministic games seeded
-// `seedBase + i`. Uses only `evalRng` and `env.reset`, never the training
-// `rng`, so adding panels cannot perturb the training stream.
 /**
  * Fraction of multi-action decisions where the linear agent's greedy argmax is
  * an exact tie. This is the mechanism behind the 2026-07-28 tie-break
@@ -706,9 +707,9 @@ const greedyTieFraction = (samples: Array<{ obs: Observation; legal: number[] }>
     multi += 1;
     let best = -Infinity, nBest = 0;
     for (const a of legal) {
-      const f = extractFeatures(obs, a as Action);
+      const f = extractFeatures(obs, a as Action, agent.corridorExitFeature);
       let q = 0;
-      for (let i = 0; i < NUM_FEATURES; i += 1) q += agent.w[i] * f[i];
+      for (let i = 0; i < agent.w.length; i += 1) q += agent.w[i] * f[i];
       if (q > best) { best = q; nBest = 1; } else if (q === best) { nBest += 1; }
     }
     if (nBest > 1) tied += 1;
@@ -716,7 +717,22 @@ const greedyTieFraction = (samples: Array<{ obs: Observation; legal: number[] }>
   return multi > 0 ? tied / multi : null;
 };
 
-const runEvalPanel = (seedBase: number): void => {
+const isUnavoidableCapture = (
+  replay: PacmanEnvironment,
+  seed: number,
+  path: readonly Action[],
+  finalActions: readonly Action[],
+): boolean => {
+  const chosen = path[path.length - 1];
+  return finalActions.every((action) => {
+    if (action === chosen) return true;
+    replay.reset(seed);
+    for (let i = 0; i < path.length - 1; i += 1) replay.step(path[i]);
+    return replay.step(action).info.captured;
+  });
+};
+
+const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
   const evalRng = new SeededRng(0xE0A1);
   const scores: number[] = [];
   const pelletsLeftSamples: number[] = [];
@@ -727,28 +743,37 @@ const runEvalPanel = (seedBase: number): void => {
   let pelletSentinelCount = 0;
   const bucketCount = [0, 0, 0, 0, 0];
   const bucketSentinelCount = [0, 0, 0, 0, 0];
-  let lenSum = 0, wins = 0;
+  let lenSum = 0, wins = 0, captures = 0, unavoidableCaptures = 0;
+  const replay = evalCaptureAudit ? new PacmanEnvironment() : undefined;
+  replay?.setParams(evalEnv.params);
   for (let i = 0; i < evalEpisodes; i += 1) {
-    env.reset(seedBase + i);
+    const gameSeed = seedBase + i;
+    evalEnv.reset(gameSeed);
+    const path = replay ? [] as Action[] : undefined;
     let done = false;
     while (!done) {
-      const obs = env.observe();
+      const obs = evalEnv.observe();
       observationCount++;
       bucketCount[obs.pelletsRemainingBucket]++;
       if (obs.nearestPelletDir === 4) {
         pelletSentinelCount++;
         bucketSentinelCount[obs.pelletsRemainingBucket]++;
       }
-      const legal = env.getLegalActionIndices();
+      const legal = evalEnv.getLegalActionIndices();
       if (tieSamples.length < 5000) tieSamples.push({ obs, legal: [...legal] });
-      const a = agent.act(obs, legal, () => evalRng.next(), evalTieBreak);
-      const r = env.step(a);
+      const a = agent.actGreedy(obs, legal, () => evalRng.next(), evalTieBreak);
+      path?.push(a);
+      const r = evalEnv.step(a);
       done = r.done;
       if (done) {
         scores.push(r.info.score);
         lenSum += r.info.step;
         pelletsLeftSamples.push(r.info.pelletsLeft);
         if (r.info.pelletsLeft === 0) wins += 1;
+        if (r.info.captured) {
+          captures += 1;
+          if (replay && path && isUnavoidableCapture(replay, gameSeed, path, legal)) unavoidableCaptures += 1;
+        }
       }
     }
   }
@@ -776,7 +801,7 @@ const runEvalPanel = (seedBase: number): void => {
   );
   appendFileSync(
     evalsCsv,
-    `${episodes},${avgScore.toFixed(2)},${stdScore.toFixed(2)},${avgLen.toFixed(2)},${winRate.toFixed(3)},${wins},${minPelletsLeft},${p5.toFixed(1)},${p25.toFixed(1)},${p50.toFixed(1)},${p75.toFixed(1)},${p95.toFixed(1)},${seedBase},${pelletSentinelRate.toFixed(6)},${bucketSentinelRates.map((rate) => rate.toFixed(6)).join(',')}\n`,
+    `${episodes},${avgScore.toFixed(2)},${stdScore.toFixed(2)},${avgLen.toFixed(2)},${winRate.toFixed(3)},${wins},${minPelletsLeft},${p5.toFixed(1)},${p25.toFixed(1)},${p50.toFixed(1)},${p75.toFixed(1)},${p95.toFixed(1)},${seedBase},${pelletSentinelRate.toFixed(6)},${bucketSentinelRates.map((rate) => rate.toFixed(6)).join(',')},${totalSteps},${captures},${evalCaptureAudit ? unavoidableCaptures : ''}\n`,
   );
   const tieFrac = greedyTieFraction(tieSamples);
   console.log(
@@ -785,22 +810,17 @@ const runEvalPanel = (seedBase: number): void => {
     `pelletsLeft p5/p50/p95=${p5.toFixed(0)}/${p50.toFixed(0)}/${p95.toFixed(0)}` +
     ` sentinel=${(pelletSentinelRate * 100).toFixed(2)}%` +
     ` b0=${(bucketSentinelRates[0] * 100).toFixed(2)}%` +
-    (tieFrac === null ? '' : ` tie=${(tieFrac * 100).toFixed(2)}%`),
+    (tieFrac === null ? '' : ` tie=${(tieFrac * 100).toFixed(2)}%`) +
+    (evalCaptureAudit ? ` unavoidableCaptures=${unavoidableCaptures}/${captures}` : ''),
   );
   panelWinRates.push(winRate);
 };
 
 const runEvalPass = (): void => {
-  // Greedy eval: ε=0 globally AND zero out endgameEpsilon, otherwise the
-  // state-conditional ε floor would force exploration in late-game states.
-  const savedEps         = agent.hyper.epsilon;
-  const savedEndgameEps  = agent.hyper.endgameEpsilon;
-  agent.hyper.epsilon = 0;
-  agent.hyper.endgameEpsilon = 0;
+  const evalEnv = new PacmanEnvironment();
+  evalEnv.setParams(env.params);
   panelWinRates.length = 0;
-  for (const seedBase of evalPanels) runEvalPanel(seedBase);
-  agent.hyper.epsilon = savedEps;
-  agent.hyper.endgameEpsilon = savedEndgameEps;
+  for (const seedBase of evalPanels) runEvalPanel(evalEnv, seedBase);
   // The soak's success bar is stated per-panel ("at least X% on the worst
   // held-out panel"), so surface mean/worst directly instead of making the
   // reader recompute it from the CSV. Single-panel runs already have this
@@ -813,31 +833,48 @@ const runEvalPass = (): void => {
       `meanWinRate=${(mean * 100).toFixed(1)}% worstPanel=${(worst * 100).toFixed(1)}%`,
     );
   }
-  // restore RNG-driven episode position
-  env.reset(episodeSeed);
 };
 
-let lastEvalEpisode = 0;
+let lastEvalStep = -1;
+const evaluateCheckpoint = (): void => {
+  runEvalPass();
+  lastEvalStep = totalSteps;
+};
+let finished = false;
+const finishRun = (reason: 'completed' | 'SIGINT' | 'SIGTERM'): void => {
+  if (finished) return;
+  finished = true;
+  report(true);
+  writePolicy();
+  if (evalEvery > 0 && lastEvalStep !== totalSteps) evaluateCheckpoint();
+  writeSummary(reason);
+  if (reason !== 'completed') process.exitCode = 0;
+  console.log(`[done] episodes=${episodes} steps=${totalSteps} elapsed=${((Date.now() - startedAt) / 1000).toFixed(0)}s`);
+  console.log(`[done] policy: ${policyPath}`);
+  console.log(`[done] summary: ${summaryPath}`);
+};
+// Vite also handles SIGTERM. Flush synchronously before it exits the process.
+process.on('SIGINT', () => finishRun('SIGINT'));
+process.on('SIGTERM', () => finishRun('SIGTERM'));
+
 report(true);
 
 // N13: reset episodeStartedAt right before the main loop so the very first
 // episode's sps column doesn't include process-boot + JIT warm-up time.
 episodeStartedAt = Date.now();
 
-while (episodes < maxEpisodes && (Date.now() - startedAt) < maxDurationMs) {
+const shouldTrain = (): boolean => !finished && episodes < maxEpisodes && totalSteps < trainingStepLimit
+  && (Date.now() - startedAt) < maxDurationMs;
+
+while (shouldTrain()) {
   // Burst a chunk of steps before checking timers — keeps overhead negligible,
   // but still honor short smoke-test limits promptly.
   for (let i = 0; i < 5_000; i += 1) {
-    if (episodes >= maxEpisodes || (Date.now() - startedAt) >= maxDurationMs) break;
-    stepOnce();
+    if (!shouldTrain()) break;
+    if (stepOnce() && evalEvery > 0 && episodes % evalEvery === 0) evaluateCheckpoint();
   }
 
   report();
-
-  if (evalEvery > 0 && episodes - lastEvalEpisode >= evalEvery) {
-    lastEvalEpisode = episodes;
-    runEvalPass();
-  }
 
   if (snapshotEvery > 0 && (Date.now() - lastSnapshotAt) / 1000 >= snapshotEvery) {
     lastSnapshotAt = Date.now();
@@ -845,11 +882,7 @@ while (episodes < maxEpisodes && (Date.now() - startedAt) < maxDurationMs) {
     const agentInfo = algorithm === 'linear' ? `(weights)` : `(${getAgentSize()} states)`;
     console.log(`[snapshot ep=${episodes}] wrote ${policyPath} ${agentInfo}`);
   }
+  await setImmediate(); // Give SIGINT/SIGTERM a chance to request a graceful checkpoint.
 }
 
-report(true);
-writePolicy();
-writeSummary('completed');
-console.log(`[done] episodes=${episodes} steps=${totalSteps} elapsed=${((Date.now() - startedAt) / 1000).toFixed(0)}s`);
-console.log(`[done] policy: ${policyPath}`);
-console.log(`[done] summary: ${summaryPath}`);
+finishRun('completed');

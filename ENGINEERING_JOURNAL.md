@@ -1264,3 +1264,284 @@ runtime evidence.
 **Decision and reusable lesson:** require benchmark warm-ups to call the exact
 operation being warmed without policy-level branching. Re-run WebGL/WebGPU
 before making a final portable-runtime decision from the absolute timings.
+
+### 2026-11-27 — The learner's weights keep changing after its decisions stabilize
+
+**Question and hypothesis.** The reported plateau could come from the default
+algorithm, a measurement side effect, or a policy that quickly exhausts its
+available choices. If longer training materially improved the linear decision
+rule, its later checkpoint should choose better routes on full-board games.
+Changing only evaluation frequency should preserve the entire training trace.
+
+**Investigation.** Traced the browser controller and overnight runner at
+`1ed3daf`. Compared the tabular default and the promoted linear agent,
+full-board and curriculum starts, two checkpoint intervals, and frozen
+2k/10k linear policies. Replayed failed games from their seeds, branching
+over every legal final action. The exact configurations, panel counts,
+control weights and artifact paths are in the 2026-11-27 entry in
+`test_history.md`. The existing 289 tests passed and the deterministic
+learning smoke reproduced 72/200 in both runs.
+
+**Results.** At 2k episodes the default bench won 1/200 and changing only
+the algorithm to linear yielded 67/200. At 10k, linear won 66/200, with
+99.1% action agreement at junctions on the earlier policy's trajectories.
+A hand-set pellet and ghost-avoidance rule in the same feature space won
+68/200. The median 2k loss left 92 pellets on the board. In 108 of its
+133 losses the final decision was already too late for any legal action to
+survive one more tick. This supports testing earlier route decisions.
+The fixed panel and single training seed limit what this comparison can
+establish about a new policy.
+
+**Measurement failures.** Browser/controller evaluation restarted a five-step
+training episode at step zero and grew a five-row Q-table to eleven. Six rows
+had zero visits. The bench also reuses its training environment for evaluation.
+An extra checkpoint changed the very next completed episode and the final
+linear weights. Checking the schedule only after 5,000-step bursts also left
+the final 10k policy unscored. The GUI resets to full boards while the bench
+normally creates artificial endgames on 90% of resets. Full starts produced
+zero exploratory training wins and 68 greedy evaluation wins at 2k.
+
+**Other confirmed defects.** The classic observation mask marked down as open
+at (13,12) and (14,12), where legal movement excludes the ghost house. The
+pellet search uses the same wall-only traversal. On a nine-row vertical-wrap
+fixture a ghost one step across the seam was encoded eight tiles away.
+A one-weight linear policy file passed validation and retained all nine old
+weights. Resetting a hybrid ghost recreated it as classic. The probes and
+results are in the audit's `probes.ts` and `probes.json` artifacts.
+
+**Decision and lesson.** Give evaluation its own environment and a read-only
+policy path, enforce exact checkpoints, and share the training configuration
+and episode-start logic across GUI and bench. Use linear as the proposed
+first-run default, with tabular available explicitly. Correct the navigation
+graph before testing an action feature that compares Pac-Man's and a ghost's
+time to the next exit. Screen it against the corrected baseline, equal step
+budgets and fresh evaluation seeds before promotion. This investigation
+produced proposals and measurements. No runtime settings were changed.
+Measure whether action choices change and where losses become unavoidable
+before prescribing another training soak.
+
+## 2026-11-27 — Isolated evaluation, aligned defaults, and corridor exit screen
+
+**Context and hypotheses.** The plateau audit found that evaluation restarted
+the live training episode. Two runs with identical seeds and update budgets
+should produce identical transitions and final weights when one adds
+evaluation. The corridor hypothesis was that a shortest-route arrival
+margin at the next junction would improve greedy wins and reduce unavoidable
+captures without weakening the worst held-out panel.
+
+**Implementation.** Browser evaluation and the bench now create separate
+full-board environments and call the agents' read-only greedy action methods.
+Only tabular updates allocate rows. Bench checkpoints occur at exact episode
+boundaries and the final policy is evaluated once, including on a graceful
+stop when evaluation is enabled. The GUI and bare bench share the linear,
+classic two-ghost, full-board preset with the shipped −0.1 step penalty.
+Parallel merge workers explicitly opt into tabular learning and retain
+the 90% curriculum setting. Explicit curricula now apply to the initial
+episode too. Telemetry displays exploratory wins alongside the result of a
+user-triggered full-board evaluation. Training starts from a fresh seeded board
+after watch play, so watch actions cannot enter the training episode.
+
+Pac-Man's traversal rule also governs the wall mask and pellet search.
+Ghost offsets, ordering, and heading respect both tunnel axes. Ghost AI
+selections survive resets and carry into evaluation. Linear policy loading
+validates metadata and finite, correctly shaped weights before changing the
+live agent. The experimental corridor variant has a separate save schema
+and uses a signed, clipped ETA margin as its tenth feature.
+
+**Validation and surprises.** The mid-episode transition and weight test
+failed against the original controller before passing with isolation. The
+25-episode bench probe with 90% curriculum produced equal per-episode data
+and weights with evaluation disabled and enabled. The latter scored
+episodes 10, 20, and 25. Vite's SIGTERM handler initially exited before the
+bench could save, which led to a synchronous final checkpoint in the
+handler. The verified SIGTERM probe produced one evaluation row matching
+the saved policy's training step count. The shipped preset smoke reproduced
+68/200 wins and a 26% worst panel with and without an extra checkpoint.
+All 296 tests, typecheck, lint, the production build, and the two-worker
+Q-table merge smoke passed. Local probes and experiment outputs are in
+`bench-out/2026-11-27-corridor-exit/`. The durable tables and exact arguments
+are in `test_history.md`.
+
+**Observed corridor results.** At 102,958 steps per policy, seed 7 improved
+from 68 to 84 wins in 200 games and reduced unavoidable captures from 105
+to 96. On five independent training seeds and four fresh evaluation panels,
+the candidate lost every paired win-rate comparison. The baseline won
+384/1,000 games and the candidate won 352/1,000. The pooled worst panel went
+from 33.6% to 24.0%, while unavoidable captures went from 524 to 518 per
+1,000 games. Captures overall increased from 616 to 648 per 1,000 games.
+
+**Decision and reusable lesson.** Keep the baseline as the shipped default
+and expose the corridor feature only in opt-in bench runs. Inference from
+the reversal between screen and confirmation is that this feature is sensitive
+to the evaluation panel. A small reduction in unavoidable final-tick
+captures can coexist with more overall captures, so evaluate both rates
+alongside full-board wins before changing a default.
+
+## 2026-12-04 — Does longer training change decisions, and when can a loss be reversed?
+
+**Hypothesis.** If the corrected linear learner mainly needs more updates,
+500k steps should change junction choices and win more than 102,958 steps.
+If captures result from earlier turns, changing a single move several ticks
+before capture should rescue more games than changing the last move.
+
+**Experiment and validation.** Used the November working tree on 1ed3daf,
+the default classic two-ghost full-board linear preset, seeds 7/11/23/47/71,
+four budgets and four new paired panels. The exact arguments, counts and
+branch protocol are in the December 4 entry in test_history.md. Local
+outputs and the input patch are in bench-out/2026-12-04-plateau/.
+Verified all 20 budgets and four rows per run. The first replay mistakenly
+used the tabular tie default and produced 71 wins instead of 65. Explicit
+random ties reproduced each panel's win count and mean length. Unchanged
+branch controls reproduced capture, final score and length at every tested
+decision. Tested 2,570 alternatives on seed 7's losses.
+
+**Measured result.** Mean greedy wins moved from 34.0% to 33.7% while
+cumulative exploratory wins grew from 2 to 369 across the five runs.
+Seed 7 changed its weights but agreed on all 12,897 sampled junction
+choices. A single move could turn 5/135 captures into wins on the last
+tick and 101/135 within eight ticks. A perfect eight-tick warning with
+the first surviving alternative rescued 70. These are hindsight counts
+on one policy. More alternatives increase the chance of a lucky rescue.
+
+**Inference and decision.** In src/rl/linearQlearning.ts, bias and pellet
+distance cancel when comparing actions, and the blocked indicator is zero
+on legal moves. Six shared weights rank the remaining cues. Ghost
+proximity after Pac-Man moves omits ghost heading and wall-separated
+routes. This is consistent with a stable reactive rule. The curve alone
+cannot distinguish missing information from the update objective or
+limited exploration. Keep defaults unchanged. Test a learned eight-step
+capture warning with both the existing and richer inputs before T6.
+False alarms, stochastic ghosts and repeated interventions could erase
+the apparent advantage. Require a matched whole-game comparison on new
+seeds, including a random intervention control.
+
+**Reusable lesson.** Validate replay against the actual evaluator before
+interpreting branches. A win found in hindsight identifies a decision
+worth studying. It cannot establish that a policy can recognize it.
+
+## 2026-12-05 — Capture predictor data collection started
+
+**Hypothesis.** The existing action features and a richer local view can be
+compared on labels for capture within eight moves. Held-out game evaluation
+will be needed to determine whether either model improves wins.
+
+**Change and run.** Added scripts/collect-capture-data.ts. It samples every
+15th decision, replays the prefix for each legal action, and follows the fixed
+linear policy for up to eight steps. Seeded games 11000000–11000019 used the
+102958-step policy from bench-out/2026-12-04-plateau/102958/policy-latest.json.
+The command and defaults are in the script. Raw output is
+bench-out/2026-12-04-plateau/capture-training.json, which is gitignored.
+The checkout was dirty at 1ed3daf.
+
+**Result and validation.** Typecheck passed. The pilot collected 1,051 action
+examples including 86 captures and 490 examples from games the baseline won,
+using 221,921 simulator steps including replayed prefixes. No model has been
+trained. Replay equivalence and full experiment reproducibility have not yet
+been tested. The small pilot is insufficient for model comparison.
+
+**Decision and lesson.** Validate replay labels against the original game,
+collect disjoint game seeds for training and validation, then train the two
+predictors and evaluate whole games. Sampling complete games supplies both
+safe and dangerous decisions, but sparse sampling can miss critical turns.
+
+## 2026-12-05 — Replay controls and separate validation games
+
+**Hypothesis.** Replaying the baseline action and its tie draws should reproduce
+its original actions and outcomes for all eight ticks. A mismatch would
+invalidate the branch labels.
+
+**Change and configuration.** The collector now checks each sampled baseline
+action against its original continuation, including actions, terminal status,
+capture, score and pellets left at each tick. Using the same policy and stride
+as the pilot, collected training seeds 11000000–11000199 and disjoint
+validation seeds 12000000–12000099. Exact commands are the collector invocation
+with the policy, output path, first seed, game count and stride 15.
+
+**Observed.** All control replays passed, as did typecheck. Training produced
+9,651 examples, 874 captures and 4,662 examples from baseline wins, with
+1,938,721 simulator steps. Validation produced 4,754 examples, 384 captures
+and 2,391 examples from wins, with 946,395 steps. Files capture-training-v2.json
+and capture-validation.json are under bench-out/2026-12-04-plateau/ and are
+gitignored. The checkout was dirty at 1ed3daf.
+
+**Decision and lesson.** Train and compare the two predictors on these disjoint
+games. Control replay validates the unchanged path, while counterfactual
+branches remain simulator predictions under the recorded tie stream. The data
+uses one baseline policy and sampled decisions, so whole-game validation remains
+necessary.
+
+## 2026-12-05 — Predictor comparison preregistration
+
+**Hypothesis.** A 32-hidden-unit nonlinear model given the richer local view
+will reduce held-out capture prediction log loss compared with the same model
+given the nine baseline features. A non-improvement in mean log loss across
+five initializations refutes this screen. Both use the same labels, Adam,
+40 epochs, batch size 256, learning rate 0.001, and training examples in a
+seeded shuffled order. Evaluate the fixed 0.5 threshold, Brier score and log
+loss on the separate 100-game validation set. No threshold tuning occurs in
+this screen. Full game evaluation remains necessary regardless of outcome.
+Data paths are capture-training-v2.json and capture-validation.json in
+bench-out/2026-12-04-plateau. The checkout is dirty at 1ed3daf.
+
+**Observed.** Ran OPENBLAS_NUM_THREADS=1 python3
+scripts/train-capture-predictor.py against the preregistered training and
+validation files, with output bench-out/2026-12-04-plateau/capture-models.json.
+NumPy 2.2.6 was used. The basic model's five log losses were 0.1091, 0.1095,
+0.1089, 0.1086 and 0.1086, averaging 0.10893. The richer model's were 0.0942,
+0.0963, 0.0962, 0.0930 and 0.0957, averaging 0.09510. Mean Brier scores
+were 0.02748 and 0.02346. At threshold 0.5 the basic runs each detected
+300/384 captures with 63 false positives among 4,370 noncaptures. Rich runs
+detected 294–300 captures with 36–41 false positives. The JSON contains all
+weights and metrics and is gitignored.
+
+**Interpretation and decision.** The richer input improved prediction on this
+held-out game set. Five model initializations do not constitute five trained
+baseline policies or independent datasets. The model has seen one underlying
+policy and labels from its continuations, so the result does not establish a
+win-rate gain or robustness after repeated interventions. Next choose a
+threshold on separate development games and compare whole games with baseline
+and matched random interventions, accounting for simulator steps.
+
+## 2026-12-05 — Whole-game screen preregistration
+
+**Hypothesis.** The rich predictor with a threshold selected on separate
+development games improves greedy wins compared with the baseline on unseen
+games. Screen thresholds 0.3, 0.5 and 0.7 on 100 games from seed 13000000,
+using the first model initialization. Pick the most wins, breaking ties toward
+fewer interventions and then the highest threshold. Compare the frozen
+threshold against the unchanged baseline and a random override control on
+four 50-game panels starting at 14000000, 15000000, 16000000 and 17000000.
+Match the control's intervention probability to the development rate among
+eligible decisions. All alternatives must be legal. Each variant receives its
+own per-game baseline tie RNG and separate override RNG. Report paired wins
+lost, weakest panel, intervention rates and simulator steps. The predictor
+training data and its branching cost are shared preprocessing, and a baseline
+trained for an equal total simulator budget is an additional comparison still
+needed for any promotion decision. These are single-policy screening results.
+
+**Observed.** Development thresholds 0.3, 0.5 and 0.7 yielded respectively
+33, 36 and 37 wins out of 100, with 20, 5 and 1 interventions. The selected
+threshold was 0.7 and its development intervention rate was 1/31,521 eligible
+decisions. On the four held-out panels, baseline, predictor and random control
+all won 21/50, 15/50, 15/50 and 27/50, totaling 78/200. The predictor made
+three overrides, the random control two, and neither lost any baseline win.
+Their game steps were 64,667, 64,669 and 64,688 respectively. A further
+baseline trained for 2,988,074 steps, equal to the initial 102,958 training
+steps plus the 1,938,721 training-data and 946,395 validation-data simulator
+steps, also won 21/15/15/27 on the same per-game tie stream. This budget excludes
+model optimization and the common development and test evaluation costs.
+Outputs and model are in bench-out/2026-12-04-plateau/, which is gitignored.
+
+**Failures and interpretation.** The first test invocation accidentally used
+the random control rate as the predictor threshold. It was interrupted and all
+panel files were overwritten by the corrected invocation. No result from that
+attempt is used. This screen shows no gain for the selected predictor. It
+intervened too infrequently to establish whether safer choices could help.
+Training features contain no action-specific information in the extra local
+patch, and the sparse sampled data plus baseline rollouts may limit alternative
+ranking. This is an inference, not a demonstrated cause. The random control
+matches the development intervention probability in expectation, not the
+exact count. The test uses a single baseline policy and model initialization.
+Do not promote the predictor. Investigate action-conditioned spatial inputs
+and selection of interventions on development games before another held-out
+comparison. No defaults changed.

@@ -116,6 +116,8 @@ const WALL_BIT_FOR_ACTION = [0, 2, 3, 1];
 // instead of returning sentinel 4, changing feature 2's meaning. Five-seed,
 // four-panel confirmation: 33.72–36.79% mean greedy wins versus 27.75% bounded.
 const FEATURE_SCHEMA_VERSION = 6;
+const CORRIDOR_FEATURE_SCHEMA_VERSION = 7;
+const CORRIDOR_MARGIN_SCALE = 12;
 
 // D5.8: normalization constants. Linear FA + bootstrapping + off-policy is the
 // "deadly triad" — it has no convergence guarantee, and a mix of raw-magnitude
@@ -137,8 +139,8 @@ const EDIBLE_CHASE_RADIUS = 8;
  * move is blocked by a wall the env keeps Pac-Man in place, so the post-move
  * offsets equal the current ones in that case.
  */
-export function extractFeatures(obs: Observation, action: Action): Float32Array {
-  const features = new Float32Array(NUM_FEATURES);
+export function extractFeatures(obs: Observation, action: Action, corridorExitFeature = false): Float32Array {
+  const features = new Float32Array(NUM_FEATURES + Number(corridorExitFeature));
   // 0: Bias term
   features[0] = 1.0;
 
@@ -192,6 +194,10 @@ export function extractFeatures(obs: Observation, action: Action): Float32Array 
   // env's reversePenalty).
   features[8] = obs.lastAction >= 0 && action === reverseAction(obs.lastAction as Action) ? 1.0 : 0.0;
 
+  if (corridorExitFeature) {
+    const margin = obs.corridorExitMargins?.[action] ?? 0;
+    features[NUM_FEATURES] = Math.max(-1, Math.min(1, margin / CORRIDOR_MARGIN_SCALE));
+  }
   return features;
 }
 
@@ -225,11 +231,11 @@ export class LinearQLearningAgent {
    * breaking symmetry so the greedy rollout cannot cycle.
    */
   readonly defaultEvalTieBreak: GreedyTieBreak = 'random';
-  readonly w = new Float32Array(NUM_FEATURES);
+  readonly w: Float32Array;
   // D9: target network for the TD bootstrap — see the file header. Starts
   // equal to w (zero-init) so the first targetSyncSteps updates behave
   // identically to no target network.
-  private readonly wTarget = new Float32Array(NUM_FEATURES);
+  private readonly wTarget: Float32Array;
   private stepsSinceSync = 0;
   private readonly nStepBuffer = new NStepReturnBuffer((transitions) => this.applyNStep(transitions));
 
@@ -237,7 +243,9 @@ export class LinearQLearningAgent {
   loadedNumGhosts: number | null = null;
   trainedNumGhosts: number | null = null;
 
-  constructor(hyper: LinearQHyperParams) {
+  constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false) {
+    this.w = new Float32Array(NUM_FEATURES + Number(corridorExitFeature));
+    this.wTarget = new Float32Array(this.w.length);
     this.hyper = { ...hyper };
     // D5.1: weights start at zero (Float32Array is zero-filled), for full
     // reproducibility. Linear Q-learning needs no symmetry-breaking — greedy
@@ -272,9 +280,9 @@ export class LinearQLearningAgent {
   }
 
   private qValueWith(weights: Float32Array, obs: Observation, action: Action): number {
-    const features = extractFeatures(obs, action);
+    const features = extractFeatures(obs, action, this.corridorExitFeature);
     let q = 0;
-    for (let i = 0; i < NUM_FEATURES; i++) {
+    for (let i = 0; i < this.w.length; i++) {
       q += weights[i] * features[i];
     }
     return q;
@@ -295,6 +303,17 @@ export class LinearQLearningAgent {
     if (effectiveEps > 0 && random() < effectiveEps) {
       return legalActions[Math.floor(random() * legalActions.length)] ?? legalActions[0];
     }
+
+    return this.actGreedy(obs, legalActions, random, tieBreak);
+  }
+
+  actGreedy(
+    obs: Observation,
+    legalActions: Action[],
+    random: () => number,
+    tieBreak: GreedyTieBreak = this.defaultEvalTieBreak,
+  ): Action {
+    if (legalActions.length === 0) return ACTIONS[0];
 
     // Greedy: pick the action with the highest Q-value over its OWN features.
     const qByAction = new Map<number, number>();
@@ -340,7 +359,7 @@ export class LinearQLearningAgent {
   private applyNStep(transitions: readonly NStepTransition[]): void {
     const first = transitions[0];
     const last = transitions[transitions.length - 1];
-    const features = extractFeatures(first.obs, first.action);
+    const features = extractFeatures(first.obs, first.action, this.corridorExitFeature);
     const currentQ = this.qValue(first.obs, first.action);
 
     // D9: bootstrap off the target weights (frozen between syncs) when
@@ -374,7 +393,7 @@ export class LinearQLearningAgent {
     // the default λ=0; matters once a user sets λ.
     const alpha = this.hyper.alpha;
     const lambda = this.hyper.lambda ?? 0;
-    for (let i = 0; i < NUM_FEATURES; i++) {
+    for (let i = 0; i < this.w.length; i++) {
       this.w[i] = this.w[i] + alpha * (tdError * features[i] - lambda * this.w[i]);
     }
 
@@ -390,6 +409,10 @@ export class LinearQLearningAgent {
 
   endEpisode(): void {
     this.hyper.epsilon = Math.max(this.hyper.epsilonMin, this.hyper.epsilon * this.hyper.epsilonDecay);
+  }
+
+  discardPendingTransitions(): void {
+    this.nStepBuffer.clear();
   }
 
   reset(): void {
@@ -413,13 +436,17 @@ export class LinearQLearningAgent {
     this.trainedNumGhosts = n;
   }
 
+  private get featureSchemaVersion(): number {
+    return this.corridorExitFeature ? CORRIDOR_FEATURE_SCHEMA_VERSION : FEATURE_SCHEMA_VERSION;
+  }
+
   serialize(mazeId: string, numGhostsEncoded: number): SerializedLinearPolicy {
     return {
       algorithm: 'linear-qlearning',
       mazeId,
       timestamp: new Date().toISOString(),
       numGhostsEncoded: this.trainedNumGhosts ?? numGhostsEncoded,
-      version: FEATURE_SCHEMA_VERSION,
+      version: this.featureSchemaVersion,
       weights: [Array.from(this.w)],
       hyper: this.hyper,
     };
@@ -428,42 +455,36 @@ export class LinearQLearningAgent {
   /** Load a compatible policy. Returns false when its feature/environment
    *  metadata cannot be used by the current agent. */
   load(data: SerializedLinearPolicy, currentNumGhosts?: number): boolean {
-    const liveExploration = {
+    if (data.version !== this.featureSchemaVersion
+      || (currentNumGhosts !== undefined && data.numGhostsEncoded !== undefined
+        && data.numGhostsEncoded !== currentNumGhosts)) return false;
+    if (data.numGhostsEncoded !== undefined
+      && (!Number.isInteger(data.numGhostsEncoded) || data.numGhostsEncoded < 0)) return false;
+    const weights = data.weights?.[0];
+    if (!Array.isArray(data.weights) || data.weights.length !== 1
+      || !Array.isArray(weights) || weights.length !== this.w.length
+      || Array.from(weights).some((value) => !Number.isFinite(value) || !Number.isFinite(Math.fround(value)))) {
+      return false;
+    }
+    const hyper = data.hyper;
+    if (!hyper || typeof hyper !== 'object' || Array.isArray(hyper)
+      || ![hyper.alpha, hyper.gamma, hyper.epsilon, hyper.epsilonDecay, hyper.epsilonMin].every(Number.isFinite)
+      || Object.values(hyper).some((value) => value !== undefined && !Number.isFinite(value))) {
+      return false;
+    }
+
+    this.hyper = {
+      ...hyper,
       epsilon: this.hyper.epsilon,
       epsilonDecay: this.hyper.epsilonDecay,
       epsilonMin: this.hyper.epsilonMin,
       endgameEpsilon: this.hyper.endgameEpsilon,
       endgameBucketThreshold: this.hyper.endgameBucketThreshold,
     };
-    this.hyper = { ...data.hyper, ...liveExploration };
-    if (data.version !== FEATURE_SCHEMA_VERSION) {
-      console.warn(
-        `[LinearQLearningAgent] feature schema version ${data.version} != current ${FEATURE_SCHEMA_VERSION}. ` +
-        'Weights discarded — training from scratch.',
-      );
-      this.reset();
-      return false;
-    }
-
-    if (
-      currentNumGhosts !== undefined &&
-      data.numGhostsEncoded !== undefined &&
-      data.numGhostsEncoded !== currentNumGhosts
-    ) {
-      console.warn(
-        `[LinearQLearningAgent] numGhosts mismatch: policy was trained with ${data.numGhostsEncoded} ghost(s) ` +
-        `but env has ${currentNumGhosts}. Weights discarded — training from scratch.`,
-      );
-      this.reset();
-      return false;
-    }
-
-    // Load the shared weight vector (v4+ stores it as weights[0]).
     this.loadedNumGhosts = data.numGhostsEncoded ?? null;
     this.trainedNumGhosts = data.numGhostsEncoded ?? null;
-    if (data.weights?.[0]?.length === NUM_FEATURES) {
-      this.w.set(data.weights[0]);
-    }
+    this.w.set(weights);
+    this.discardPendingTransitions();
     // D9: the target isn't serialized — resync it to the loaded weights so
     // resumed training starts from "just synced" instead of a stale/zero
     // target fighting the freshly-loaded online weights.

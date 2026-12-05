@@ -202,21 +202,28 @@ Switching to AI mode automatically stops any running training loop.
 6. **📂 Load** restores a compatible policy and synchronizes its encoded ghost count.
 7. **🗑️ Reset Q** clears the policy and stats.
 
-The GUI and headless bench share algorithm-specific hyperparameter defaults
-from `src/rl/hyperDefaults.ts`, so equivalent runs start from the same tabular
-or linear baseline.
+New browser sessions and the bare headless bench use linear Q-learning with
+full-board starts, two classic ghosts, and the default rewards. The browser
+keeps saved algorithm selections. Parallel Q-table merge workers explicitly
+use tabular Q-learning and their historical endgame curriculum.
+
+Telemetry shows exploratory training wins and can evaluate the current policy
+on 50 full-board games without interrupting the training episode. The bench
+scores exact episode checkpoints and the final saved policy when evaluation
+is enabled. Set `evalEvery=0` to disable evaluation.
 
 ### 🧪 Reproducible learning smoke
 
-Run the deterministic T7 regression check locally:
+Run the deterministic regression check locally.
 
 ```bash
 npm run test:learning-smoke
 ```
 
-It trains the promoted linear baseline twice for 2,000 episodes, verifies that
-the learning outputs match, then checks conservative four-panel win-rate and
-pellet-tail floors. CI runs the same smoke on every change.
+It trains the shipped preset twice for 2,000 episodes. One run adds a
+mid-training evaluation. The smoke compares the episode data, final weights,
+and final evaluation, then checks four-panel win-rate and pellet-tail floors.
+CI runs the same smoke on every change.
 
 ### 💡 Tips for faster learning
 

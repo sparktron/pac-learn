@@ -202,7 +202,36 @@ describe('LinearQLearningAgent', () => {
     expect(b.hyper.epsilon).toBe(0.5); // live exploration kept, not the saved 0.01
   });
 
-  test('load discards weights when the feature schema version differs', () => {
+  test('load rejects malformed weights and hyperparameters atomically', () => {
+    const agent = new LinearQLearningAgent(hyper());
+    agent.update(obs(), toAction(0), 9, obs(), true, []);
+    agent.setTrainedNumGhosts(2);
+    const original = agent.serialize('maze', 2);
+    const originalHyper = agent.hyper;
+    for (const weights of [[[1]], [Array(NUM_FEATURES).fill(NaN)],
+      [Array(NUM_FEATURES).fill(1e100)], [Array(NUM_FEATURES).fill(1), [2]]]) {
+      expect(agent.load({ ...original, weights, hyper: { ...original.hyper, alpha: 0.4 } })).toBe(false);
+      expect(Array.from(agent.w)).toEqual(original.weights[0]);
+      expect(agent.hyper).toBe(originalHyper);
+      expect(agent.trainedNumGhosts).toBe(2);
+    }
+    expect(agent.load({ ...original, hyper: { ...original.hyper, gamma: Infinity } })).toBe(false);
+    expect(agent.hyper).toBe(originalHyper);
+  });
+
+  test('the experimental margin is an optional tenth feature with a distinct save format', () => {
+    const candidate = new LinearQLearningAgent(hyper(), true);
+    const baseline = new LinearQLearningAgent(hyper());
+    const state = obs({ corridorExitMargins: [0, 0, -3, 6] });
+    candidate.w[NUM_FEATURES] = 1;
+    expect(extractFeatures(state, toAction(2), true)[NUM_FEATURES]).toBe(-0.25);
+    expect(candidate.actGreedy(state, [toAction(2), toAction(3)], () => 0)).toBe(3);
+    const policy = candidate.serialize('maze', 2);
+    expect(baseline.load(policy)).toBe(false);
+    expect(candidate.load(policy)).toBe(true);
+  });
+
+  test('load preserves live weights when the feature schema version differs', () => {
     const a = new LinearQLearningAgent(hyper());
     a.update(obs(), toAction(0), 9, obs(), true, []);
     const ser = a.serialize('m', 2);
@@ -211,18 +240,18 @@ describe('LinearQLearningAgent', () => {
     const b = new LinearQLearningAgent(hyper());
     b.update(obs(), toAction(0), 9, obs(), true, []); // make b non-zero first
     expect(b.load(ser)).toBe(false);
-    expect([...b.w].every((x) => x === 0)).toBe(true);
+    expect(b.w[0]).toBeCloseTo(0.9);
   });
 
-  test('load discards weights when numGhosts mismatches', () => {
+  test('load preserves live weights when numGhosts mismatches', () => {
     const a = new LinearQLearningAgent(hyper());
     a.update(obs(), toAction(0), 9, obs(), true, []);
     const ser = a.serialize('m', 3); // trained with 3 ghosts
 
     const b = new LinearQLearningAgent(hyper());
     b.update(obs(), toAction(0), 9, obs(), true, []);
-    expect(b.load(ser, 2)).toBe(false); // env has 2 → discard
-    expect([...b.w].every((x) => x === 0)).toBe(true);
+    expect(b.load(ser, 2)).toBe(false);
+    expect(b.w[0]).toBeCloseTo(0.9);
   });
 
   // N7-style pin behavior, mirrored from the tabular agent.

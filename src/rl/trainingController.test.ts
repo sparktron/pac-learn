@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { PacmanEnvironment } from '../env/environment';
 import { observationKey } from '../env/observation';
 import { QLearningAgent } from './qlearning';
+import { LinearQLearningAgent } from './linearQlearning';
 import { TrainingController } from './trainingController';
 
 const build = (params: Partial<Parameters<PacmanEnvironment['setParams']>[0]> = {}) => {
@@ -15,6 +16,29 @@ const build = (params: Partial<Parameters<PacmanEnvironment['setParams']>[0]> = 
 };
 
 describe('TrainingController', () => {
+  test('mid-episode evaluation leaves curriculum training transitions and weights identical', () => {
+    const run = (evaluate: boolean) => {
+      const env = new PacmanEnvironment();
+      env.setParams({ maxEpisodeSteps: 30 });
+      env.reset(42);
+      env.clearPelletsTo(0.15);
+      const agent = new LinearQLearningAgent({ alpha: 0.02, gamma: 0.9, epsilon: 0.3, epsilonDecay: 1, epsilonMin: 0 });
+      const trainer = new TrainingController(env, agent);
+      trainer.setCurrentSeed(42);
+      const transitions: Array<Parameters<LinearQLearningAgent['update']>> = [];
+      const update = agent.update.bind(agent);
+      vi.spyOn(agent, 'update').mockImplementation((...args) => {
+        transitions.push(structuredClone(args));
+        update(...args);
+      });
+      trainer.runSteps(3);
+      if (evaluate) trainer.evaluate(2);
+      trainer.runSteps(100);
+      return { transitions, weights: [...agent.w] };
+    };
+
+    expect(run(true)).toEqual(run(false));
+  });
   // C4: evaluate() uses a dedicated, freshly-seeded RNG each call, so repeated
   // calls with no training in between are identical (no drift from consuming a
   // shared stream).
@@ -27,9 +51,14 @@ describe('TrainingController', () => {
 
   test("evaluate() defaults to the deterministic 'pellet' tie-break", () => {
     const { agent, trainer } = build({ maxEpisodeSteps: 1 });
-    const spy = vi.spyOn(agent, 'act');
+    const spy = vi.spyOn(agent, 'actGreedy');
+    const before = { ...agent.hyper };
 
     trainer.evaluate(1);
+
+    expect(agent.q.size).toBe(0);
+    expect(agent.visits.size).toBe(0);
+    expect(agent.hyper).toEqual(before);
 
     expect(spy).toHaveBeenCalled();
     expect(spy.mock.calls.every((call) => call[3] === 'pellet')).toBe(true);
@@ -54,18 +83,16 @@ describe('TrainingController', () => {
     expect(() => trainer.evaluate(2.5)).toThrow(/positive integer/);
   });
 
-  // N18: evaluate() restores the training env to the recorded current seed, so a
-  // mid-training eval doesn't leave the env stranded on an eval episode.
-  test('evaluate() restores the env to the current episode seed (N18)', () => {
+  test('evaluate() leaves the training environment untouched', () => {
     const { env, trainer } = build();
     env.reset(777);
     trainer.setCurrentSeed(777);
     const before = observationKey(env.observe());
 
-    trainer.evaluate(3); // internally resets the env ~3× to eval seeds
+    trainer.evaluate(3);
 
     const after = observationKey(env.observe());
-    expect(after).toBe(before); // env back at the seed-777 start state
+    expect(after).toBe(before);
   });
 
   // singleStep() must pass an empty nextLegalActions on a terminal step so the

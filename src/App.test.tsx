@@ -36,13 +36,13 @@ describe('App (smoke)', () => {
     expect(screen.getByText('Telemetry')).toBeInTheDocument();
   });
 
-  test('algorithm selector defaults to tabular, switches to linear, and persists', () => {
+  test('algorithm selector defaults to linear and preserves a saved tabular selection', () => {
     render(<App />);
     const algo = screen.getByLabelText('Algorithm') as HTMLSelectElement;
-    expect(algo.value).toBe('tabular');
-    fireEvent.change(algo, { target: { value: 'linear' } });
     expect(algo.value).toBe('linear');
-    expect(localStorage.getItem('pac-learn-algorithm')).toBe('linear');
+    fireEvent.change(algo, { target: { value: 'tabular' } });
+    expect(algo.value).toBe('tabular');
+    expect(localStorage.getItem('pac-learn-algorithm')).toBe('tabular');
   });
 
   test('maze selector lists the static mazes including the A3 vertical-tunnel maze', () => {
@@ -77,6 +77,7 @@ describe('App (smoke)', () => {
   });
 
   test('loading a policy synchronizes numGhosts without discarding the Q-table', async () => {
+    localStorage.setItem('pac-learn-algorithm', 'tabular');
     const { container } = render(<App />);
     const policy = {
       algorithm: 'qlearning',
