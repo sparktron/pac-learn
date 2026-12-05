@@ -69,8 +69,11 @@ describe('qlearning', () => {
 
   test('default optimistic init is 50', () => {
     const agent = new QLearningAgent({ alpha: 1, gamma: 1, epsilon: 0, epsilonDecay: 1, epsilonMin: 0 });
-    // First action samples values; unseen state should return optimistic 50s.
-    agent.act(obs, [0].map(toAction), () => 0);
+    const action = toAction(0);
+    expect(agent.actGreedy(obs, [action], () => 0)).toBe(action);
+    expect(agent.q.size).toBe(0);
+    expect(agent.visits.size).toBe(0);
+    agent.update(obs, action, 50, obs, true, []);
     expect([...agent.q.values()][0]).toEqual(new Float32Array([50, 50, 50, 50]));
   });
 

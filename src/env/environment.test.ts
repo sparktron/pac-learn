@@ -323,6 +323,7 @@ describe('environment', () => {
 
     // Run A
     env.reset(7777);
+    expect(env.ghosts[0].aiType).toBe('hybrid');
     for (let i = 0; i < 50; i += 1) env.step(toAction(0));
     const posA = { ...env.ghosts[0].pos };
 

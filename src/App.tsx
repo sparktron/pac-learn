@@ -9,6 +9,7 @@ import { QLearningAgent, type SerializedPolicy } from './rl/qlearning';
 import { LinearQLearningAgent, type SerializedLinearPolicy } from './rl/linearQlearning';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from './rl/hyperDefaults';
 import { TrainingController } from './rl/trainingController';
+import { DEFAULT_TRAINING_PRESET } from './rl/trainingPreset';
 import type { GhostAIType } from './ghosts/ghostAi';
 import { safeNum, safeLocalGet, safeLocalSet } from './uiHelpers';
 import { TelemetryPanel } from './components/TelemetryPanel';
@@ -59,7 +60,10 @@ export default function App(): JSX.Element {
   // rebuilds the agent (and trainer) — handled via changeAlgorithm so the old
   // training loop is stopped first.
   const [algorithm, setAlgorithm] = useState<Algorithm>(
-    () => (safeLocalGet('pac-learn-algorithm') === 'linear' ? 'linear' : 'tabular'),
+    () => {
+      const saved = safeLocalGet('pac-learn-algorithm');
+      return saved === 'linear' || saved === 'tabular' ? saved : DEFAULT_TRAINING_PRESET.algorithm;
+    },
   );
   const agent = useMemo(
     () => (algorithm === 'linear'
@@ -78,10 +82,11 @@ export default function App(): JSX.Element {
   // Stable render-bump for the training loop (its structural-reset effect lists
   // requestRender as a dep — a fresh closure each render would churn it).
   const requestRender = useCallback(() => setTick((t) => t + 1), []);
-  const [seed, setSeed] = useState(7); // match the bench default seed for GUI/headless parity
+  const [seed, setSeed] = useState<number>(DEFAULT_TRAINING_PRESET.seed);
   const [viewMode, setViewMode] = useState<'live' | 'heatmap' | 'qvalues'>('live');
   const [mode, setMode] = useState<'human' | 'ai'>('ai');
-  const [ghostAIType, setGhostAIType]   = useState<GhostAIType>('classic');
+  const setGhostAIType = (type: GhostAIType): void => setParams((p) => ({ ...p, ghostAIType: type }));
+  const [greedyEval, setGreedyEval] = useState<{ trainer: TrainingController; wins: number; games: number; episode: number } | null>(null);
   const [timeRange, setTimeRange]       = useState<120 | 500 | 0>(120);
   const [activeTab, setActiveTab]       = useState<'environment' | 'tuning' | 'runtime'>(() => {
     const s = safeLocalGet('pac-learn-tab'); // D7.10: guarded — never throws on mount
@@ -143,9 +148,6 @@ export default function App(): JSX.Element {
 
   // Slice 3 (A5): the training loop (isTraining, speed presets, start/stop, the
   // Space toggle, and the structural-reset effect) lives in useTrainingLoop.
-  // Mounted here — after the env's renderer/heatmap effects — so the structural
-  // reset still runs before the ghost-AI re-apply below (env.reset rebuilds
-  // ghosts as 'classic'; the ghost-AI effect then restores the selected type).
   const {
     isTraining, startTraining, stopTraining, haltAndResetStats,
     trainingSpeed, updateTrainingSpeed,
@@ -155,14 +157,6 @@ export default function App(): JSX.Element {
     env, agent, trainer, seed,
     numGhosts: params.numGhosts, mazeId: params.mazeId, requestRender,
   });
-
-  // N11: re-apply ghost AI type only when something that affects the ghost
-  // roster changes (the user picks a new AI, ghosts get rebuilt by an env
-  // reset, or numGhosts changes). The old deps included `tick`, which fired
-  // this effect on every render frame for no benefit.
-  useEffect(() => {
-    env.ghosts.forEach((_, i) => env.setGhostType(i, ghostAIType));
-  }, [env, ghostAIType, params.numGhosts, params.mazeId, seed]);
 
   // AI-watch loop (non-training). Use a per-loop seeded RNG (not Math.random
   // and not trainer's RNG — that would advance the training stream and break
@@ -175,24 +169,7 @@ export default function App(): JSX.Element {
     let episodeCounter = 0;
     const id = setInterval(() => {
       const obs = env.observe();
-      // D8: watch mode shows the GREEDY policy. agent.act() reads the live
-      // training ε (epsilonMin 0.20 + endgameEpsilon 0.25 by default), so
-      // without suppressing it the on-screen agent took ~1-in-4 random moves —
-      // in exactly the states where one wrong step is death — and could
-      // "rarely win" no matter how good the Q-table was. Zero ε around the
-      // call (same save/restore pattern as trainer.evaluate()) and use the
-      // agent's own validated tie-break: 'pellet' for the tabular agent, which
-      // beats a random walk over optimistic-init ties, but 'random' for the
-      // linear agent, where deterministic ties make the greedy rollout cycle
-      // (see LinearQLearningAgent.defaultEvalTieBreak). Watch mode must show
-      // the same policy the bench scores.
-      const savedEps = agent.hyper.epsilon;
-      const savedEndgameEps = agent.hyper.endgameEpsilon;
-      agent.hyper.epsilon = 0;
-      agent.hyper.endgameEpsilon = 0;
-      const action = agent.act(obs, env.getLegalActionIndices(), () => watchRng.next(), agent.defaultEvalTieBreak);
-      agent.hyper.epsilon = savedEps;
-      agent.hyper.endgameEpsilon = savedEndgameEps;
+      const action = agent.actGreedy(obs, env.getLegalActionIndices(), () => watchRng.next());
       const result = env.step(action);
       if (result.done) {
         // Re-seed each episode so a death doesn't replay the identical run.
@@ -292,7 +269,9 @@ export default function App(): JSX.Element {
   // halt → agent.reset → env.reset order exactly).
   const resetEnv = (): void => {
     haltAndResetStats();
-    env.reset(seed); trainer.setCurrentSeed(seed); requestRender(); // N18
+    trainer.startEpisode(seed);
+    setGreedyEval(null);
+    requestRender();
   };
 
   const resetQ = (): void => {
@@ -301,7 +280,9 @@ export default function App(): JSX.Element {
     agent.setHyperparameter('epsilon', (algorithm === 'linear'
       ? LINEAR_HYPER_DEFAULTS
       : TABULAR_HYPER_DEFAULTS).epsilon);
-    env.reset(seed); trainer.setCurrentSeed(seed); requestRender(); // N18
+    trainer.startEpisode(seed);
+    setGreedyEval(null);
+    requestRender();
   };
 
   // Load a policy file. D7.2: a malformed or non-policy file must surface a clear
@@ -340,6 +321,7 @@ export default function App(): JSX.Element {
       if (!loaded) throw new Error('Policy is incompatible with this agent version.');
 
       haltAndResetStats();
+      setGreedyEval(null);
       if (policyNumGhosts !== params.numGhosts) {
         setParams((p) => ({ ...p, numGhosts: policyNumGhosts }));
       }
@@ -450,7 +432,7 @@ export default function App(): JSX.Element {
           params={params}
           setParams={setParams}
           changeNumGhosts={changeNumGhosts}
-          ghostAIType={ghostAIType}
+          ghostAIType={params.ghostAIType}
           setGhostAIType={setGhostAIType}
           viewMode={viewMode}
           setViewMode={setViewMode}
@@ -478,6 +460,13 @@ export default function App(): JSX.Element {
           lengths={lengths}
           epsilons={epsilons}
           curEpsilon={curEpsilon}
+          trainingWins={trainer.stats.episodeWins}
+          greedyEval={greedyEval?.trainer === trainer ? greedyEval : null}
+          onEvaluate={() => {
+            const games = 50;
+            const result = trainer.evaluate(games);
+            setGreedyEval({ trainer, wins: Math.round(result.winRate * games), games, episode: episodeCount });
+          }}
           timeRange={timeRange}
           setTimeRange={setTimeRange}
         />

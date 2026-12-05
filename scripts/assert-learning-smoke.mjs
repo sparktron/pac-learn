@@ -9,10 +9,26 @@ if (!outDir) {
 const runDir = (name) => join(outDir, name);
 const read = (name, file) => readFileSync(join(runDir(name), file), 'utf8');
 
-const evalsA = read('run-a', 'evals.csv');
-const evalsB = read('run-b', 'evals.csv');
-if (evalsA !== evalsB) {
-  throw new Error('fixed-seed smoke is not reproducible: evals.csv differs between runs');
+const [header, ...lines] = read('run-a', 'evals.csv').trim().split('\n');
+const [headerB, ...linesB] = read('run-b', 'evals.csv').trim().split('\n');
+const checkpoint = (rows, episode) => rows.filter((row) => row.split(',')[0] === String(episode));
+if (headerB !== header || checkpoint(linesB, 1000).length !== 4
+  || linesB.length !== 8 || JSON.stringify(lines) !== JSON.stringify(checkpoint(linesB, 2000))) {
+  throw new Error('expected exact checkpoints and identical final evaluations with an extra mid-run evaluation');
+}
+
+const transitions = (name) => read(name, 'episodes.csv').trim().split('\n')
+  .map((row) => row.split(',').filter((_, column) => column !== 5).join(',')).join('\n');
+if (transitions('run-a') !== transitions('run-b')) {
+  throw new Error('adding evaluation changed completed training episodes');
+}
+const policy = (name) => {
+  const data = JSON.parse(read(name, 'policy-latest.json'));
+  delete data.timestamp;
+  return JSON.stringify(data);
+};
+if (policy('run-a') !== policy('run-b')) {
+  throw new Error('adding evaluation changed the final policy');
 }
 
 const summary = (name) => {
@@ -24,7 +40,6 @@ if (summary('run-a') !== summary('run-b')) {
   throw new Error('fixed-seed smoke is not reproducible: summary differs between runs');
 }
 
-const [header, ...lines] = evalsA.trim().split('\n');
 const columns = header.split(',');
 const column = (name) => {
   const index = columns.indexOf(name);

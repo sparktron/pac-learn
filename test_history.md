@@ -178,6 +178,161 @@ config, top-level stats, what it told us.
 
 ### 2-Ghost runs
 
+#### 2026-12-04 — Full-board plateau and single-action replays
+
+Working tree at `1ed3daf` plus the November changes. Each cell counts
+greedy wins in 200 classic two-ghost games. Each step budget restarts the
+same seeded training stream. Panels start at 9.1M, 9.2M, 9.3M and 9.4M,
+50 consecutive game seeds each. Random tie draws restart at 0xE0A1 per
+panel. The five policies share the games, so the 1,000 outcomes per row
+are dependent. Zeroing all nine weights gave 0/200 on these games.
+
+| Steps | Seed 7 | 11 | 23 | 47 | 71 | Mean wins | Worst pooled panel | Cumulative exploratory wins, all seeds |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 62 | 35 | 57 | 62 | 60 | 27.6% | 21.2% | 0 |
+| 10,000 | 47 | 56 | 56 | 56 | 56 | 27.1% | 22.4% | 0 |
+| 102,958 | 65 | 70 | 65 | 70 | 70 | 34.0% | 29.2% | 2 |
+| 500,000 | 65 | 65 | 65 | 71 | 71 | 33.7% | 30.0% | 369 |
+
+Seed 7 agreed at all 12,897 decisions with at least three legal moves on
+the 102,958-step paths when comparing the two late policies with the same
+tie draws. The 135 captures left a median of 115 pellets. For each capture,
+replay the original seeded prefix, override one move and resume the earlier
+greedy policy from the original post-decision tie RNG offset. Test every
+legal alternative in the final 16 decisions, including reversals. Each
+column counts games, once each, with at least one qualifying branch.
+
+| Last decisions searched | Finish later or win | Finish ≥32 steps later or win | Win |
+|---:|---:|---:|---:|
+| 1 | 20 | 8 | 5 |
+| 4 | 114 | 108 | 80 |
+| 8 | 130 | 125 | 101 |
+| 16 | 133 | 131 | 125 |
+
+With perfect eight-step warnings, take the first alternative in environment
+order that wins or lasts beyond eight steps from the decision. Search
+chronologically inside that window and intervene only once. This rescued
+70 losses, versus 101 when choosing with knowledge of the final result.
+Both diagnostics know the realized future. They exclude false alarms on
+winning games and do not measure a deployable policy.
+
+Reproduce the curve from the repository root for each seed and step budget
+using `node node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts --
+trainingSteps=<steps> evalEvery=1000000000 evalEpisodes=50
+evalPanels=9100000,9200000,9300000,9400000 snapshotEvery=0 reportEvery=60
+seed=<seed> outDir=<directory>`. All other settings use the shared preset.
+Local artifacts in `bench-out/2026-12-04-plateau/` include `before.patch`,
+`new-files.tgz`, summaries, policies, CSVs, `probe.ts`, `zero.ts`,
+`probe-random.jsonl`, `zero-random.jsonl` and `check.py`. Seed 7 directories
+are named by step count, the others by seed and step count. Run each probe
+with vite-node from the root and validate from the artifact directory with
+`python3 check.py`. Ignore the first attempt's `replays.jsonl` and
+`zero.jsonl`, which used the tabular tie rule. Artifacts are gitignored.
+
+#### 2026-11-27 — Corridor exit arrival margin
+
+Both variants used the corrected full-board linear preset and exactly
+102,958 environment steps per training run. The tenth feature is the
+earliest active dangerous ghost's shortest-path time to the next junction
+minus Pac-Man's corridor time, divided by 12 and clipped to [−1, 1].
+A blocked direction, dead end, or missing reachable threat yields zero.
+The pre-run hypothesis was that the feature would raise held-out wins and
+reduce unavoidable final-turn captures without lowering the worst panel.
+
+| Training seed | Variant | Completed episodes | Greedy wins by panel, each out of 50 | Captures | Unavoidable captures |
+|---:|---|---:|---|---:|---:|
+| 7 (screen) | Baseline | 2,000 | 19 / 20 / 13 / 16 | 132 | 105 |
+| 7 (screen) | Corridor | 2,052 | 23 / 22 / 21 / 18 | 116 | 96 |
+| 11 | Baseline | 1,997 | 18 / 22 / 20 / 16 | 124 | 106 |
+| 11 | Corridor | 2,000 | 16 / 20 / 23 / 12 | 129 | 103 |
+| 23 | Baseline | 1,971 | 18 / 22 / 20 / 18 | 122 | 103 |
+| 23 | Corridor | 2,022 | 16 / 20 / 23 / 12 | 129 | 103 |
+| 47 | Baseline | 2,023 | 18 / 22 / 20 / 16 | 124 | 106 |
+| 47 | Corridor | 2,036 | 16 / 19 / 23 / 12 | 130 | 104 |
+| 71 | Baseline | 2,019 | 18 / 22 / 20 / 16 | 124 | 106 |
+| 71 | Corridor | 1,977 | 16 / 19 / 23 / 12 | 130 | 104 |
+| 97 | Baseline | 2,013 | 18 / 22 / 20 / 18 | 122 | 103 |
+| 97 | Corridor | 2,027 | 16 / 19 / 23 / 12 | 130 | 104 |
+
+Screen panels started at 1M, 2M, 3M and 4M. Confirmation used fresh panels
+starting at 5M, 6M, 7M and 8M. The same 50 game seeds per panel were reused
+across trained policies to pair the comparisons. A capture is unavoidable on
+the final tick if replaying the original action prefix from its evaluation
+seed produces a capture for every legal final action. Timeouts are counted
+separately from captures by the environment.
+
+| Confirmation result | Baseline | Corridor |
+|---|---:|---:|
+| Wins across all five seeds | 384/1,000 (38.4%) | 352/1,000 (35.2%) |
+| Worst pooled panel | 84/250 (33.6%) | 60/250 (24.0%) |
+| Worst individual seed/panel | 16/50 (32.0%) | 12/50 (24.0%) |
+| Unavoidable captures per game | 524/1,000 (52.4%) | 518/1,000 (51.8%) |
+
+The historical 37.17% mean and 32.5% worst panel use different training or
+evaluation conditions. The matched baseline is the comparator here. The
+corridor feature regressed in all five paired win-rate comparisons. It remains
+opt-in with `corridorExitFeature=1`.
+
+Run manifest, dirty patch, logs, policies, and per-panel CSVs are in
+`bench-out/2026-11-27-corridor-exit/` (gitignored). Reproduce each policy with
+`npm exec vite-node -- scripts/overnight-bench.ts -- trainingSteps=102958
+evalEvery=1000000000 evalEpisodes=50 evalCaptureAudit=1 snapshotEvery=0
+reportEvery=60 seed=<training-seed> evalPanels=<panel-bases>
+corridorExitFeature=<0-or-1> outDir=<run-directory>`. The default tie RNG
+starts at `0xE0A1` for each panel.
+
+#### 2026-11-27 — Learning plateau and evaluation isolation audit
+
+Revision `1ed3daf`, classic maze, two ghosts, training seed 7. Each frozen
+policy played 50 full-board games on each of the four standard panels, in
+order 1000000, 2000000, 3000000, 4000000. Evaluation uses each agent's
+default greedy tie-break. The ordinary bench uses a step penalty of −0.1.
+The CI smoke explicitly sets −0.02. These comparisons match episode counts.
+The step counts show the difference in experience collected.
+
+| Agent and start distribution | Episodes | Training steps | Training wins | Full-board wins by panel | Total |
+|---|---:|---:|---:|---|---:|
+| Default tabular, 90% endgame starts | 2,000 | 80,459 | 0 | 1 / 0 / 0 / 0 | 1/200 |
+| Linear, 90% endgame starts | 2,000 | 169,453 | 518 | 19 / 20 / 10 / 18 | 67/200 |
+| Linear, full starts only | 2,000 | 102,958 | 0 | 19 / 20 / 13 / 16 | 68/200 |
+| Linear, 90% endgame starts, CI smoke | 2,000 | 170,173 | 540 | 22 / 18 / 10 / 22 | 72/200 |
+| Linear, 90% endgame starts | 10,000 | 1,084,362 | 5,258 | 16 / 17 / 16 / 17 | 66/200 |
+
+The 10k bench wrote checkpoints at episodes 2,005, 4,012, 6,025 and 8,049
+with 63, 66, 59 and 63 wins. The 66/200 endpoint above comes from evaluating
+the saved 10,000-episode weights separately. Repeating that procedure on the
+saved 2,000-episode weights reproduced all four original panel counts.
+
+Three frozen controls used the same linear inference path with no training.
+Zero weights and a nearest-pellet-only weight each won 0/200. A fixed vector
+of `[0,0,1,0,-8,-2,0.05,0,-0.1]`, which adds ghost avoidance and a small
+reversal cost, won 68/200 (19 / 20 / 13 / 16). This is a diagnostic on
+the existing panels. A one-game margin provides no basis to promote a policy.
+
+On states visited by the 2k policy, the 2k and 10k policies selected the same
+action on 60,121/61,233 decisions with at least two legal actions, including
+12,659/12,776 with at least three. Both policies used the same fixed draw
+of 0.5 for this comparison. Rollouts themselves used seeded random ties.
+All 133 losses at 2k and all 134 at 10k ended before the step cap. The median
+unsuccessful board had 92 and 113 pellets remaining, respectively. Replaying
+each 2k loss to its final decision under the same seed gave 115 cases with
+an alternative legal action. In only 25 of all 133 losses did any alternative
+survive the next tick. None won on that tick.
+
+For the evaluation-isolation check, the two linear 2k runs differed only in
+`evalEvery=2000` versus `1000`. The extra pass fired at episode 1,041.
+Episode 1,042 finished with 37 versus 268 pellets left. The runs finished
+with 169,453 versus 168,664 training steps and different weights. The latter
+run never scored its final policy. This is a reproducibility defect.
+
+Reproduce the main run with `node node_modules/vite-node/dist/cli.mjs
+scripts/overnight-bench.ts -- algorithm=linear episodes=2000 seed=7
+evalEvery=2000 evalEpisodes=50 evalPanels=1000000,2000000,3000000,4000000
+outDir=<new-directory>`. Vary only the parameter named for each comparison.
+The smoke ran twice through `npm run test:learning-smoke`. Per-run CSVs,
+policies, and the standalone replay and evaluation probes were written to
+`/tmp/pac-learn-review-gK2UTmk7/` in the audit workspace.
+
 #### 2026-08-11 — end-to-end browser batch-64 trainer smoke — ❌ portable T6 gate blocked
 
 - **Goal:** measure the complete browser loop—not only warmed updates—before
