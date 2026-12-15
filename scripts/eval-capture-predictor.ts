@@ -1,10 +1,11 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { PacmanEnvironment } from '../src/env/environment';
-import { LinearQLearningAgent, extractFeatures, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
+import { LinearQLearningAgent, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
 import { SeededRng } from '../src/engine/prng';
+import { captureFeatures } from './capture-features';
 
-const [policyPath, modelPath, outputPath, mode, seedArg, countArg, settingArg] = process.argv.slice(2);
-if (!policyPath || !modelPath || !outputPath || !['predict', 'random', 'baseline'].includes(mode)) {
+const [policyPath, modelPath, outputPath, mode, seedArg, countArg, settingArg, traceOption, safeArg, immediatePath] = process.argv.slice(2);
+if (!policyPath || !modelPath || !outputPath || !['predict', 'strict', 'combined', 'random', 'baseline'].includes(mode)) {
   throw new Error('usage: eval-capture-predictor POLICY MODELS OUTPUT predict|random|baseline FIRST_SEED GAMES THRESHOLD_OR_RATE');
 }
 const firstSeed = Number(seedArg), games = Number(countArg), setting = Number(settingArg);
@@ -12,9 +13,12 @@ if (![firstSeed, games, setting].every(Number.isFinite) || !Number.isSafeInteger
 const policy = JSON.parse(readFileSync(policyPath, 'utf8')) as SerializedLinearPolicy;
 const agent = new LinearQLearningAgent(policy.hyper);
 if (!agent.load(policy, 2)) throw new Error('invalid policy');
-const model = JSON.parse(readFileSync(modelPath, 'utf8')).runs.rich[0].parameters as [number[][], number[], number[], number];
-const predict = (x: number[]): number => {
-  const [w1, b1, w2, b2] = model;
+const model = JSON.parse(readFileSync(modelPath, 'utf8')).runs.spatial[0].parameters as [number[][], number[], number[], number];
+const immediate = immediatePath ? JSON.parse(readFileSync(immediatePath, 'utf8')).runs.spatial[0].parameters as typeof model : undefined;
+const safe = safeArg === undefined ? 0.1 : Number(safeArg);
+if (!Number.isFinite(safe) || safe < 0 || safe > 1 || (mode === 'combined' && !immediate)) throw new Error('invalid safety threshold or immediate model');
+const predict = (x: number[], weights: typeof model): number => {
+  const [w1, b1, w2, b2] = weights;
   let z = b2;
   for (let h = 0; h < b1.length; h++) {
     let v = b1[h];
@@ -29,7 +33,8 @@ for (let game = 0; game < games; game++) {
   const seed = firstSeed + game;
   env.reset(seed);
   const tie = new SeededRng(seed ^ 0xE0A1), override = new SeededRng(seed ^ 0xBEEF);
-  let interventions = 0, eligible = 0, result;
+  let interventions = 0, eligible = 0, result, suppressed = false;
+  const trace: object[] = [];
   do {
     const obs = env.observe(), legal = env.getLegalActionIndices();
     const original = agent.actGreedy(obs, legal, () => tie.next(), 'random');
@@ -39,24 +44,27 @@ for (let game = 0; game < games; game++) {
       if (mode === 'random' && override.next() < setting) {
         const alternatives = legal.filter(a => a !== original);
         action = alternatives[Math.floor(override.next() * alternatives.length)];
-      } else if (mode === 'predict') {
-        const patch: number[] = [];
-        const { world } = env;
-        for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
-          const x = (obs.pac.x + dx + world.width) % world.width, y = obs.pac.y + dy;
-          const inside = y >= 0 && y < world.height;
-          patch.push(inside && !world.isWall(x, y) && !world.isGhostHouse(x, y) ? 0 : 1);
-          patch.push(inside && world.powerPellets[y]?.[x] ? 1 : 0);
-        }
-        const risks = legal.map(a => predict([...extractFeatures(obs, a), ...patch, ...obs.ghostHeadings]));
+      } else if (mode === 'predict' || mode === 'strict' || mode === 'combined') {
+        const features = legal.map(a => captureFeatures(env, obs, a));
+        const risks = features.map(f => predict(f, model));
         const current = risks[legal.indexOf(original)];
-        const best = Math.min(...risks);
-        if (current >= setting && best < current) action = legal[risks.indexOf(best)];
+        const candidates = legal.map((a, i) => ({ a, risk: risks[i], immediate: immediate ? predict(features[i], immediate) : 0 }))
+          .filter(x => x.a !== original && x.risk < current && (mode === 'predict' || x.risk < safe) && (mode !== 'combined' || x.immediate < 0.1))
+          .sort((a, b) => a.risk - b.risk);
+        if (current >= setting && candidates.length > 0) action = candidates[0].a;
       }
     }
+    const proposed = action;
+    if (action !== original && traceOption === 'suppress-first' && !suppressed) {
+      action = original;
+      suppressed = true;
+    }
     if (action !== original) interventions++;
+    if (traceOption) trace.push({ step: env.stepCount, original, proposed, action, legal,
+      features: captureFeatures(env, obs, action), pac: obs.pac, ghostRel: obs.nearestGhostRel,
+      headings: obs.ghostHeadings, pelletsBucket: obs.pelletsRemainingBucket });
     result = env.step(action);
   } while (!result.done);
-  rows.push({ seed, won: result.info.pelletsLeft === 0, captured: result.info.captured, pelletsLeft: result.info.pelletsLeft, steps: result.info.step, interventions, eligible });
+  rows.push({ seed, won: result.info.pelletsLeft === 0, captured: result.info.captured, pelletsLeft: result.info.pelletsLeft, steps: result.info.step, interventions, eligible, ...(traceOption ? { trace } : {}) });
 }
-writeFileSync(outputPath, JSON.stringify({ mode, firstSeed, games, setting, policyPath, modelPath, rows }));
+writeFileSync(outputPath, JSON.stringify({ mode, firstSeed, games, setting, safe, immediatePath, policyPath, modelPath, rows }));

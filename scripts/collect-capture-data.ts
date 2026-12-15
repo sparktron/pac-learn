@@ -3,6 +3,7 @@ import { PacmanEnvironment } from '../src/env/environment';
 import { LinearQLearningAgent, extractFeatures, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
 import { SeededRng } from '../src/engine/prng';
 import type { Action } from '../src/engine/types';
+import { captureFeatures } from './capture-features';
 
 // Run with vite-node. The policy and games must be chosen before collection.
 const [policyFile, outputFile, firstSeedArg, gamesArg, strideArg] = process.argv.slice(2);
@@ -30,7 +31,7 @@ for (let game = 0; game < games; game++) {
     return value;
   };
   const history: Action[] = [];
-  const samples: Array<{ step: number; action: Action; selected: Action; basic: number[]; rich: number[]; tieOffset: number }> = [];
+  const samples: Array<{ step: number; action: Action; selected: Action; basic: number[]; rich: number[]; spatial: number[]; tieOffset: number }> = [];
   const outcomes: Array<{ done: boolean; captured: boolean; score: number; pelletsLeft: number }> = [];
   let result;
   do {
@@ -49,7 +50,7 @@ for (let game = 0; game < games; game++) {
       }
       for (const action of legal) {
         const basic = Array.from(extractFeatures(obs, action));
-        samples.push({ step: history.length, action, selected, basic, rich: [...basic, ...patch, ...obs.ghostHeadings], tieOffset: randomValues.length });
+        samples.push({ step: history.length, action, selected, basic, rich: [...basic, ...patch, ...obs.ghostHeadings], spatial: captureFeatures(env, obs, action), tieOffset: randomValues.length });
       }
     }
     history.push(selected);
@@ -62,6 +63,7 @@ for (let game = 0; game < games; game++) {
     replay.reset(seed);
     for (let i = 0; i < sample.step; i++) { replay.step(history[i]); simulatorSteps++; }
     let branch = replay.step(sample.action);
+    const immediateCapture = branch.info.captured;
     simulatorSteps++;
     const checkControl = (index: number): void => {
       if (sample.action !== sample.selected) return;
@@ -83,7 +85,7 @@ for (let game = 0; game < games; game++) {
       simulatorSteps++;
       checkControl(sample.step + tick);
     }
-    rows.push({ seed, step: sample.step, action: sample.action, basic: sample.basic, rich: sample.rich, captured: branch.info.captured, baselineWon: won });
+    rows.push({ seed, step: sample.step, action: sample.action, basic: sample.basic, rich: sample.rich, spatial: sample.spatial, captured: branch.info.captured, immediateCapture, baselineWon: won });
   }
   console.log(`game ${game + 1}/${games}, examples ${rows.length}`);
 }
