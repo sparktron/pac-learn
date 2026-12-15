@@ -52,7 +52,7 @@ export interface TelemetryPanelProps {
   epsilons: number[];
   curEpsilon: number;
   trainingWins: number;
-  greedyEval: { wins: number; games: number; episode: number } | null;
+  greedyEval: { wins: number; games: number; episode: number; captures: number; timeouts: number } | null;
   onEvaluate: () => void;
   timeRange: TimeRange;
   setTimeRange: (r: TimeRange) => void;
@@ -95,7 +95,10 @@ export function TelemetryPanel({
         <div className="chart-card">
           <div>Exploratory training wins {trainingWins}/{scores.length}</div>
           {greedyEval && (
-            <div>Full-board greedy wins {greedyEval.wins}/{greedyEval.games} at episode {greedyEval.episode}</div>
+            <>
+              <div>Full-board greedy wins {greedyEval.wins}/{greedyEval.games} at episode {greedyEval.episode}</div>
+              <div>Captures {greedyEval.captures} · Timeouts {greedyEval.timeouts}</div>
+            </>
           )}
           <button type="button" className="time-pill" onClick={onEvaluate}>Evaluate 50 full-board games</button>
         </div>

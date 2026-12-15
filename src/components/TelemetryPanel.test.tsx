@@ -33,8 +33,9 @@ describe('TelemetryPanel', () => {
 
   test('shows separate training and full-board greedy wins', () => {
     const onEvaluate = vi.fn();
-    render(<TelemetryPanel {...baseProps} greedyEval={{ wins: 18, games: 50, episode: 3 }} onEvaluate={onEvaluate} />);
+    render(<TelemetryPanel {...baseProps} greedyEval={{ wins: 18, games: 50, episode: 3, captures: 24, timeouts: 8 }} onEvaluate={onEvaluate} />);
     expect(screen.getByText('Exploratory training wins 1/3')).toBeInTheDocument();
+    expect(screen.getByText('Captures 24 · Timeouts 8')).toBeInTheDocument();
     expect(screen.getByText('Full-board greedy wins 18/50 at episode 3')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Evaluate 50 full-board games' }));
     expect(onEvaluate).toHaveBeenCalledOnce();

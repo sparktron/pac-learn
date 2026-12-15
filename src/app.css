@@ -226,17 +226,27 @@ html, body, #root {
   overflow: hidden;
 }
 
-/* Query ?cnnWebglBenchmark=: keep the diagnostic on-screen instead of a
-   clipped 4th cell under overflow:hidden. */
+/* Keep open CNN diagnostics above the three main panels. */
 .main-grid.has-cnn-benchmark {
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(520px, 1fr);
   overflow-y: auto;
 }
 
 .main-grid.has-cnn-benchmark > [data-testid="cnn-webgl-benchmark"],
+.main-grid.has-cnn-benchmark > [data-testid="cnn-trainer-smoke"],
 .main-grid.has-cnn-benchmark > .cnn-benchmark-loading {
   grid-column: 1 / -1;
 }
+
+.cnn-smoke-content { padding: 12px 14px; }
+.cnn-smoke-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.cnn-smoke-controls label { display: inline-flex; align-items: center; gap: 6px; }
+.cnn-smoke-controls input[type="number"] { width: 6em; }
 
 /* ── Panel ───────────────────────────────────────────────── */
 .panel {
@@ -903,3 +913,19 @@ html, body, #root {
   border-radius: 3px;
   padding: 0 4px;
 }
+
+/* Watch identity is not positioned over the maze's gameplay HUD. */
+.player-label, .watch-status {
+  color: var(--text-dim);
+  font-size: 11px;
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.watch-status { grid-column: 1 / -1; margin: 0; padding: 2px 0; }
+.tuning-slot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+.tuning-slot span { flex: 1; font-size: 11px; }
