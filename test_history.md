@@ -2141,3 +2141,108 @@ scripts/planner-arms.sh bench-out/planner/arms 153000000
 node ./node_modules/vite-node/dist/cli.mjs scripts/planner-arms-report.ts -- bench-out/planner/arms bench-out/planner/arms/report.md eval
 scripts/planner-panel.sh OUT policies/linear-endgame-seed31.json verified-endgame 171000000 1000 8
 ```
+
+### 2026-12-15 — Gate 1: escape-route features with the planner disabled
+
+Node 22.23.5 on the classic two-ghost board at full density, with standard
+rules and the 1,000-step cap. Linear Q,
+`routeGuard=0 trainingSteps=250000 evalEvery=0 snapshotEvery=0`, with bench
+defaults otherwise. Training seeds are 31, 43, 59, 71 and 89. Arms:
+
+- `f0`: control, `escapeFeatures=0`;
+- `f1`: `escapeFeatures=1`.
+
+Frozen greedy evaluation, 1,000 games per seed. Paths are relative to
+`bench-out/indep/gate1/`.
+
+**Training** (`f{0,1}-<seed>/summary.json`):
+
+| Arm | Seed | Episodes | Training wins | Wall s / 250k | Final ε |
+|---|---|---:|---:|---:|---:|
+| f0 | 31 | 3,577 | 14 | 7.9 | .050 |
+| f0 | 43 | 3,498 | 15 | 8.2 | .052 |
+| f0 | 59 | 3,628 | 12 | 7.8 | .050 |
+| f0 | 71 | 3,572 | 18 | 7.9 | .050 |
+| f0 | 89 | 3,566 | 15 | 8.0 | .050 |
+| f1 | 31 | 2,860 | 14 | 24.0 | .072 |
+| f1 | 43 | 2,872 | 31 | 23.8 | .071 |
+| f1 | 59 | 2,893 | 19 | 23.8 | .071 |
+| f1 | 71 | 2,850 | 23 | 23.4 | .072 |
+| f1 | 89 | 2,937 | 19 | 23.9 | .069 |
+
+**Evaluation.** Clears / captures / timeouts per training seed. Latency is per
+decision, measured with about 20 evaluation processes running at once.
+
+| Play | Panel | Arm | 31 | 43 | 59 | 71 | 89 | Total | Mean left | p50/p95/p99 µs |
+|---|---|---|---|---|---|---|---|---|---:|---|
+| none (G0) | 153M | f0 | 350/650/0 | 350/650/0 | 350/650/0 | 350/650/0 | 350/650/0 | 1750/3250/0 | 67.1 | 20/50/110 |
+| none (G0) | 153M | f1 | 918/82/0 | 853/147/0 | 851/149/0 | 951/45/4 | 930/70/0 | 4503/493/4 | 6.4 | 80/180/500 |
+| none (G0) | 174M | f0 | 346/654/0 | 346/654/0 | 346/654/0 | 341/659/0 | 346/654/0 | 1725/3275/0 | 70.0 | 20/60/140 |
+| none (G0) | 174M | f1 | 920/80/0 | 841/158/1 | 827/173/0 | 949/49/2 | 927/73/0 | 4464/533/3 | 7.3 | 80/290/7230 |
+| escape | 153M | f0 | 992/1/7 | 992/1/7 | 992/1/7 | 984/1/15 | 992/1/7 | 4952/5/43 | 0.11 | 30/100/3160 |
+| escape | 153M | f1 | 989/2/9 | 902/5/93 | 989/7/4 | 913/3/84 | 913/2/85 | 4706/19/275 | 0.66 | 90/340/7280 |
+| verified-endgame | 153M | f0 | 999/1/0 | 999/1/0 | 999/1/0 | 999/0/1 | 999/1/0 | 4995/4/1 | 0.05 | 70/8500/20010 |
+| verified-endgame | 153M | f1 | 995/1/4 | 998/2/0 | 996/2/2 | 997/1/2 | 994/1/5 | 4980/7/13 | 0.08 | 250/11290/20010 |
+
+The verified-endgame latencies were measured with a load average of about 60,
+which included other projects' benchmarks. They are not comparable with the
+idle figures in the planner entry above.
+
+Panel 174000000 had not been opened before this run.
+
+**Paired against f0** (game-seed cluster bootstrap, 4,000 resamples). "Wins"
+counts games f1 cleared and f0 lost; "losses" the reverse.
+
+| Play | Panel | Wins / losses | Δ clear rate | 95% CI |
+|---|---|---|---:|---|
+| none (G0) | 153M | 2917 / 164 | +.5506 | [.5196, .5812] |
+| none (G0) | 174M | 2916 / 177 | +.5478 | [.5174, .5784] |
+| escape | 153M | 43 / 289 | −.0492 | [−.0584, −.0406] |
+| verified-endgame | 153M | 5 / 20 | −.0030 | [−.0056, −.0004] |
+| verified-endgame, f0 vs arm E | 153M | 10 / 5 | +.0010 | [−.0014, .0032] |
+| verified-endgame, f1 vs arm E | 153M | 10 / 20 | −.0020 | [−.0046, .0006] |
+
+Arm E is the production recipe: arm C weights (`bench-out/planner/arms/eval/E-<seed>`)
+played with `verified-endgame`. Its per-seed results are in the planner entry
+above; the paired report is `report-ve-vs-E.md`.
+
+**Escape-feature timeouts with the escape guard** (f1, 153M):
+
+| Seed | Timeouts | Median pellets left (max) | Median longest pellet gap, steps |
+|---|---:|---|---:|
+| 43 | 93 | 8 (18) | 427 |
+| 71 | 84 | 8 (21) | 427 |
+| 89 | 85 | 8 (20) | 399 |
+
+The control's seven timeouts on seed 31 left 3–12 pellets.
+
+**Learned weights** (`policy-latest.json`, `weights[0]`):
+
+| Arm | Seed | Ghost ≤1 | Ghost ≤2 | Ghost distance | Depth | Tie for best | Breadth | Threat time | Pellet distance |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| f0 | 31 | −680 | −219 | 6.8 | | | | | |
+| f0 | 43 | −777 | −214 | 3.4 | | | | | |
+| f0 | 59 | −717 | −220 | 13.7 | | | | | |
+| f0 | 71 | −744 | −207 | −2.2 | | | | | |
+| f0 | 89 | −730 | −187 | 15.2 | | | | | |
+| f1 | 31 | −1009 | −66 | −40.3 | 157.6 | −25.4 | −5.6 | −8.0 | −5.7 |
+| f1 | 43 | −859 | −63 | −40.8 | 134.8 | −32.4 | −15.8 | −13.5 | 21.6 |
+| f1 | 59 | −900 | −36 | −33.3 | 122.7 | −43.1 | −2.2 | −31.3 | −6.8 |
+| f1 | 71 | −910 | −66 | −25.1 | 147.2 | −11.0 | −5.6 | −5.7 | 12.4 |
+| f1 | 89 | −797 | −65 | −28.9 | 156.6 | −15.5 | −10.6 | −2.2 | 4.8 |
+
+Reproduce with these commands:
+
+```sh
+O=bench-out/indep/gate1
+for e in 0 1; do for s in 31 43 59 71 89; do
+  node ./node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- algorithm=linear routeGuard=0 \
+    escapeFeatures=$e seed=$s trainingSteps=250000 evalEvery=0 snapshotEvery=0 outDir=$O/f$e-$s
+  scripts/planner-panel.sh $O/eval/f$e-$s $O/f$e-$s/policy-latest.json none 153000000 1000 2
+done; done
+node ./node_modules/vite-node/dist/cli.mjs scripts/paired-arms-report.ts -- $O/report-153M.md 31,43,59,71,89 \
+  "control=$O/eval/f0-{s}:$O/f0-{s}" "escapeFeatures=$O/eval/f1-{s}:$O/f1-{s}"
+```
+
+For the other rows, change the planner argument (`escape`, `verified-endgame`)
+or the panel (`174000000`), and the output directory to match.

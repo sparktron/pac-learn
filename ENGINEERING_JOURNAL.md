@@ -3627,3 +3627,168 @@ in this phase.
 
 **Lesson.** Report results with the planner disabled alongside every
 planner-assisted result. Otherwise planner gains look like learning gains.
+
+## 2026-12-15 — Gate 1: escape-route features let linear Q survive without the guard
+
+**Context.** `ML_INDEPENDENCE_PLAN.md` §1 proposes giving the linear learner the
+guard's information as per-action inputs instead of as a hard filter. Gate 1
+asks whether that alone lets linear Q clear games with no planner at play (G0).
+
+**Hypothesis.** With the five §1 features, linear Q trained and played with no
+guard clears at least 362/1,000 games on every training seed. It also beats a
+control trained identically without the features, paired on the same games.
+The hypothesis fails if any seed falls below 362, or if the paired interval
+includes zero.
+
+**Change.**
+
+- `EscapeRoutes.actionFeatures` (`src/env/escapeRoutes.ts`) returns five
+  values in [0, 1] for each move; wall moves get zeros:
+  1. escape depth / horizon, the same BFS depth the guard filters on;
+  2. whether the move is tied for the best depth among legal moves (the
+     guard's own keep/remove decision);
+  3. escape breadth: tiles reachable at exactly the horizon on a ghost-aware
+     BFS, /8, capped at 1;
+  4. time until the first ghost can reach the move's tile, /18;
+  5. ghost-aware BFS distance to the nearest pellet or power pellet through
+     that move, /40, or 1 when none is reachable.
+- The `escapeFeatures` environment flag attaches them to the observation.
+  They are observation-only: a test checks that dynamics and the RNG stream
+  are unchanged with the flag on.
+- `LinearQLearningAgent` takes `escapeFeatures` as its sixth constructor
+  argument. Saved policies record `escapeFeatures: true` with feature schema
+  8, or 9 when combined with the corridor-exit feature. `load` refuses a file
+  whose flag differs from the agent's. Old schema-6 files still load into the
+  default agent unchanged.
+- `scripts/overnight-bench.ts` accepts `escapeFeatures=0|1` (linear only).
+  `scripts/planner-eval.ts` turns the flag on when the policy file has it.
+  `scripts/paired-arms-report.ts` is a generic paired report for any arms
+  evaluated on the same games.
+- Defaults are unchanged; the GUI does not expose the flag.
+
+The implementation differs from the plan's wording in two places:
+
+- The threat time and pellet distance use `EscapeRoutes`' own cached ghost
+  distance fields, with the guard's ghost filter. They do not call
+  `survivalPlanner.ts`.
+- Breadth counts the frontier at exactly the horizon, not every tile at
+  depth ≥ horizon, so that it stays bounded.
+
+**Configuration.**
+
+- Training: `algorithm=linear routeGuard=0 escapeFeatures=0|1 trainingSteps=250000 evalEvery=0 snapshotEvery=0`.
+- Training seeds 31, 43, 59, 71 and 89; everything else at the bench defaults.
+- Control `f0` is the identical recipe without the features. It is trained
+  without the guard, unlike the guard-trained weights behind the plan's
+  "0/1,000".
+- Evaluation: frozen greedy play, 1,000 games per training seed, with
+  `scripts/planner-panel.sh`.
+  - G0 on panel 153000000, a development panel already used by the planner
+    arms.
+  - G0 on panel 174000000, opened for the first time here.
+  - With the `escape` guard and with `verified-endgame` on panel 153000000,
+    to see what the features do when the guard is back.
+- Paired statistics: game-seed cluster bootstrap, 4,000 resamples.
+
+**Validation.**
+
+- New tests cover:
+  - feature values and tie bits against `getRouteActions('escape')`;
+  - pellet blocking by an approaching ghost;
+  - unchanged dynamics and RNG with the flag on;
+  - feature count, schema version and refusal of mismatched files.
+- Typecheck and lint pass.
+- The full vitest suite passed 338/340. The two failures are CNN and
+  frozen-player tests that hit their 5 s timeout while other projects'
+  benchmarks were loading the machine (load average about 60). Both pass
+  with a longer timeout.
+
+Artifacts are in `bench-out/indep/gate1/`: training runs `f{0,1}-<seed>`;
+evaluations `eval`, `eval174`, `eval-escape` and `eval-ve`; reports
+`report-*.md`. Raw tables are in `test_history.md`.
+
+**Result.** Clears out of 5,000 (5 seeds × 1,000 games):
+
+| Play | Panel | Control | Escape features | Paired Δ clear rate [95% CI] |
+|---|---|---:|---:|---|
+| G0, no planner | 153M | 1,750 | 4,503 | +.5506 [.5196, .5812] |
+| G0, no planner | 174M (unopened) | 1,725 | 4,464 | +.5478 [.5174, .5784] |
+| escape guard | 153M | 4,952 | 4,706 | −.0492 [−.0584, −.0406] |
+| verified-endgame | 153M | 4,995 | 4,980 | −.0030 [−.0056, −.0004] |
+
+- **Gate 1 passes.** At G0 every features seed cleared 827–951 of 1,000,
+  against the 362 target, on both panels. Paired against the control:
+  2,917 wins and 164 losses on 153M; 2,916 and 177 on 174M.
+- **Survival improved, not just pellet routing.** At G0, captures fell from
+  3,250 to 493 per 5,000, and mean pellets left from 67 to 6.4.
+- **The depth term carries the signal.** Its weight is +123 to +158 on every
+  seed. The other four new weights are small, and their signs disagree
+  between seeds or go against intuition:
+  - tie-for-best: −11 to −43;
+  - threat time: −2 to −31.
+- **Base weights shifted.** The "ghost within 2 tiles" penalty shrank from
+  about −210 to about −36 to −66. The "ghost within 1 tile" penalty grew to
+  between −800 and −1,010.
+- **Cost.** Training took 24 s per 250k steps instead of 8 s, because the
+  features are computed on every observation. Measured G0 decision latency,
+  with about 20 processes running, rose from p50/p95 20/50 µs to 80/180 µs.
+  The p99 reached 7.2 ms on 174M. That is still far inside a 16.7 ms frame,
+  but it has not been measured on an idle machine or in a browser.
+
+**Failures and surprises.**
+
+- **The bar was easier than written.** The plan's "beat 0/1,000" compared
+  against guard-trained weights stripped of their guard. Unguarded training
+  without the features already clears 35% at G0. The meaningful result is the
+  +55-point paired gain over that matched control, not the step from zero.
+- **Identical control seeds.** Four of five control seeds produced the same
+  outcome on every game (350/650/0 on 153M); seed 71 differed by a few games.
+  The features arm varies more between seeds: 851–951.
+- **Unguarded weights do well with the guard.** The control played with the
+  escape guard cleared 4,952 on 153M. Arm A from the planner study, trained
+  with the guard and played with it on the same panel, cleared 4,909.
+- **The features hurt guarded play.** With the escape guard, the features arm
+  lost 4.9 points to the control (289 losses, 43 wins).
+  - Timeouts rose from 43 to 275, almost all from seeds 43, 71 and 89
+    (84–93 each).
+  - In those timeouts the median game ended with 8 pellets left, and the
+    median longest gap between pellets was about 400–430 steps: endgame
+    stalls.
+  - The likely cause: the guard removes moves the features rate highly, and
+    the remaining moves have no pellet pull strong enough to break the loop.
+  - With `verified-endgame`, which adds endgame stall routing and the rescue,
+    the gap shrinks to 0.3 points (5 wins, 20 losses). Timeouts were 13 vs 1
+    and captures 7 vs 4. Stall routing repairs most of the loops, but not
+    all of them.
+- **The control also does well with the full planner.** Played with
+  `verified-endgame`, the control cleared 4,995 on 153M. Arm E, the
+  production recipe, cleared 4,990 on the same games. Paired against E: 10
+  wins, 5 losses, Δ +.0010 [−.0014, +.0032], not significant
+  (`report-ve-vs-E.md`). Training without the guard is therefore at least
+  not worse for guarded play. 153M is a development panel, so this needs
+  confirmation before it changes anything.
+- **Still far from independent.** 9.9% of G0 games still end in capture. The
+  plan's promotion bar for G0 is 99.5% clears.
+
+**Decision.**
+
+- Gate 1 passes on the first attempt, with no hyperparameter search, so the
+  stopping rule does not come into play.
+- Keep `escapeFeatures` off by default. The production metric is guarded
+  play, and there the features are worse. The AGENTS.md rule to promote
+  better configurations therefore does not apply.
+- Next on CPU:
+  - train the features with endgame routing (the arm C recipe plus
+    `escapeFeatures=1`) and check guarded play;
+  - add the §2/§3 auxiliary targets, using these five values as inputs;
+  - confirm on an unopened panel whether guard-free training plus
+    `verified-endgame` matches arm E.
+- Keep reporting every result at G0 as well as guarded.
+
+**Lesson.**
+
+- Compare a planner-free result with a control that was also trained without
+  the planner. A model trained with a crutch and then tested without it
+  understates what the plain learner can do.
+- A feature that imitates the guard can make the guard redundant at play
+  time and also conflict with it. Test both settings before promoting.
