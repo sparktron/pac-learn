@@ -8,6 +8,48 @@ Engineering decisions, failed experiments, and lessons learned are recorded in
 [`test_history.md`](test_history.md), with current priorities in
 [`ROADMAP.md`](ROADMAP.md).
 
+## Clear a full board
+
+Choose **Linear FA** and **AI watch · current agent** with the default
+two-ghost Classic settings. Click **Load** and select
+[`linear-route-seed7.json`](policies/linear-route-seed7.json). Check for
+**Route guard active**. The most recent game result stays on screen as
+the next game starts. **Evaluate 50 full-board games** reports greedy clears,
+captures and timeouts separately from exploratory training wins.
+
+The saved weights were trained from zero for 250,000 steps. They cleared
+995 of 1,000 held-out games with the route guard and zero without it. The
+guard estimates ghost arrival times and keeps moves with the longest
+available escape path, capped at 18 moves in chase and six in scatter.
+The learner ranks those moves. Changes to the maze or dynamics can turn
+the guard off. Use **Reset Q** to start fresh after changing settings.
+Older policies load with their original unguarded action set.
+
+To train from scratch, use **Runtime → Max** and start **Training**, or run
+the following with Node 22 and a new output directory.
+
+```bash
+node ./node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- \
+  trainingSteps=250000 evalEvery=100000 evalEpisodes=1000 evalPanels=151000000 \
+  snapshotEvery=0 outDir=bench-out/route-reproduction
+```
+
+The step cap triggers final evaluation before the first scheduled episode
+checkpoint. Add `routeGuard=0` for the unassisted control, or `tdClip=0`
+to study the guard without bounded updates. See [test history](test_history.md)
+for paired results and additional seeds.
+
+## Browser modes and custom tunings
+
+- **Configuration → Environment → Mode** offers human play, AI watch with the
+  active learner, and **AI watch · 8-move lookahead** with a frozen seed-7
+  policy. Lookahead uses the validated classic full-board settings with two
+  ghosts. If settings differ, the UI lists what to restore.
+- **Configuration → Tuning → Custom tunings** stores up to three reward and
+  learning configurations in this browser. Use **Save policy** for learned
+  weights. The top-bar **Reset** restarts exploration at the configured starting
+  epsilon. **Reset Q** also clears learned values.
+
 ## 📋 Recent updates
 
 ### ✅ Development-toolchain security refresh (2026-07-31)
@@ -71,14 +113,21 @@ The T6 runtime is [`@tensorflow/tfjs`](https://www.tensorflow.org/js): the same
 pure-JavaScript package is bundled for browser training and used by the
 headless bench. Native `tfjs-node` is intentionally not required.
 
-T6’s shared primitives now include a six-plane classic-board encoder,
+T6 started with a six-plane classic-board encoder,
 fixed-capacity replay, legal-masked Double-DQN bootstrap, and a two-block CNN
 agent. Both convolutions use stride 2, reducing the dense input from 27,776 to
-1,792 activations and each network from 3,561,492 to 235,540 parameters. Replay
+1,792 activations and each legacy network from 3,561,492 to 235,540 parameters. Replay
 batches are packed into contiguous typed arrays; Double-DQN target selection
 and selected-action Huber loss stay on the GPU with one scalar loss readback.
 The agent remains isolated from the production trainer until a learning curve
 validates throughput and policy quality.
+
+CNN observation layouts are selectable with `observation=heading` (default),
+`observation=heading-identity` (opt-in, up to two ghosts), or `observation=legacy`
+(the original six planes). Heading adds four shared direction planes. Identity
+adds occupancy and four direction planes for each ghost ID. Each checkpoint
+summary records its layout, and diagnostic tools treat older summaries as legacy.
+The layout is selected for each new training run.
 
 The headless runner is available as `npm run bench:cnn -- key=value`. Its first
 CPU update smoke measured only ~1.1 environment steps/sec, so T6 learning
@@ -92,8 +141,15 @@ on experimental WebGPU. On an RTX 4080 Laptop GPU, warmed WebGL sustained about
 8.3 updates/sec at every batch and 533.8 samples/sec at batch 64; the remaining
 ~100–132 ms scalar readback dominated 3–15 ms of profiled kernels.
 
-The complete development-only trainer smoke is at `?cnnTrainerSmoke=1`. It
-runs a bounded seed-7, batch-64 loop and reports encoding, inference,
+Open **Configuration → Runtime → Open CNN trainer smoke** in the browser
+(or open the app with `?cnnTrainerSmoke=1`). Choose a backend, leave **Ghost
+identity** unchecked for the 10-plane heading baseline, or check it for the
+20-plane per-ghost layout. Click **Run end-to-end smoke**. Each run starts a
+fresh CNN on the classic board with two ghosts. Results show the layout and
+input-plane count. The main **Training** button still controls the selected
+linear or tabular learner.
+
+The smoke runs a bounded seed-7, batch-64 loop and reports encoding, inference,
 environment, replay, update, kernel, and scalar-readback time together. In the
 measured three-episode comparison, WebGL reached 7.2 steps/sec and projected an
 optimistic 4.7-hour floor for the 2k gate; per-step inference consumed 91.9% of
@@ -109,10 +165,116 @@ The 2026-08-13 warm-up correction makes the smoke invoke inference directly;
 the earlier exploratory `act()` warm-up could skip prediction for seed 7.
 Re-run the browser smoke before treating the recorded absolute throughput and
 gate projections as corrected runtime evidence.
-The production build emits no benchmark or TensorFlow.js chunk. Linear remains
-the production policy until CNN learning exceeds the documented 37.17% mean and
-32.5% worst-panel gates; optional `tfjs-node` remains a fallback only if the
-complete portable training path misses its wall-clock gate.
+The production app loads the smoke panel on demand and loads TensorFlow.js
+when a run starts. The standalone kernel benchmark remains development-only.
+Linear remains the production default. In the matched 250k-step native GPU CNN
+screen, gamma 0.99 improved mean score by 46.9% across two training seeds.
+Both gamma settings recorded zero wins. At gamma 0.99 and 250k steps per
+checkpoint, the saved six-plane control averaged 1,859 points across seeds 7
+and 11, versus 528 with shared headings and 668 with headings plus identity.
+Each layout went 0/400 on the same full-board evaluation panels. The six-plane
+layout is the strongest measured CNN control at this budget. The heading
+default and opt-in identity remain available for experiments.
+
+### CNN reward preset screen
+
+Previous CNN runs inherited the default environment rewards. Use
+`bash scripts/cnn-reward-screen.sh` on the GPU host under Node 22 to train
+fresh six-plane CNNs under each GUI preset and two research candidates.
+The script runs 100,000 steps per preset on seeds 7 and 11 with gamma 0.99
+and the classic full board with two ghosts. It writes checkpoints, logs,
+panel results and `results.tsv` under a fresh `bench-out/cnn-rewards.*`
+directory. An optional first argument sets the output directory.
+
+- `less-ghost-bonus` sets the ghost-eat reward to 0 using the default preset
+  as its starting point. Eating ghosts still removes the threat temporarily.
+- `capture-penalty-120` changes the default capture penalty from −50 to −120.
+
+Each policy plays the same 200 greedy evaluation games using default scoring.
+Compare wins first, mean pellets remaining second, then capture and timeout
+counts, reversal rate and common-scale score. A short CPU check can use
+`BACKEND=cpu TRAINING_STEPS=16 EVAL_EPISODES=1`. The CNN bench also accepts
+`preset=<name>` for a single run and records both training and evaluation
+reward values in its summary. The candidates are available in the CNN bench.
+
+#### 30-minute GPU smoke and overnight sweep
+
+On the GPU host, run the smoke first and inspect `result.json` before starting
+the overnight run:
+
+```bash
+nvm use 22
+node scripts/cnn-overnight-rewards.mjs smoke
+# After the smoke passes:
+node scripts/cnn-overnight-rewards.mjs overnight
+```
+
+For two independent jobs on one GPU, use
+`CUDA_VISIBLE_DEVICES=0 TF_FORCE_GPU_ALLOW_GROWTH=true PAC_CNN_WORKERS=2 node scripts/cnn-overnight-rewards.mjs overnight`.
+The default is one worker. Run the short concurrent GPU check first and verify
+both jobs complete and combined throughput improves. Each stage waits for its
+jobs before ranking them. Faster jobs can fit more matched pairs into the
+eight-hour minimum.
+
+The smoke walks all 24 configurations at reduced budgets and exercises
+shortlisting and confirmation. It runs for at least 30 minutes on a working
+GPU, with additional matched control/finalist pairs if the stages finish early.
+Its rankings are useful for checking the pipeline. The overnight run uses the
+following fresh training jobs and disjoint evaluation panels for each stage:
+
+| Stage | Configurations | Training seeds | Steps per job |
+|---|---:|---:|---:|
+| Screen | 24 | 2 | 100,000 |
+| Shortlist | Default + 3 candidates | 3 | 500,000 |
+| Confirmation | Default + 1 finalist | 3 new seeds | 1,000,000 |
+
+The screen includes all GUI reward presets, reward changes for capture,
+pellets, power pellets, ghost combos, steps, reversals, escalation and
+potential shaping, plus gamma, learning rate, exploration floor and target
+network sync. The overnight run completes at least eight hours of active
+benchmarking, finishing each matched pair before it checks the time again.
+Both modes save `plan.json`, `runs.json`, `rankings.json`, `result.json`,
+and per-job logs, exact arguments and checkpoints. Follow an individual run
+with `tail -f` on the log printed by the runner. Use `quick` for a short CPU
+check of the stage and output wiring.
+
+#### Factorial CNN sweep
+
+```bash
+nvm use 22
+CUDA_VISIBLE_DEVICES=0 TF_FORCE_GPU_ALLOW_GROWTH=true PAC_CNN_WORKERS=2 \
+  node scripts/cnn-overnight-rewards.mjs factorial
+```
+
+The first pass fully crosses five factors at two levels each:
+
+| Factor | Low | High |
+|---|---:|---:|
+| Base pellet reward | 2 | 5 |
+| Ghost-eating reward | 30 | 80 |
+| Late-pellet multiplier | 4× | 10× |
+| Discount factor | 0.99 | 0.997 |
+| Learning rate | 0.0005 | 0.001 |
+
+The 32 combinations use ghost-hunting for the remaining reward terms.
+Two fresh controls (default and ghost-hunting) run alongside them.
+Screening runs 50,000 steps on each of two training seeds, for 68 jobs.
+The full factorial separates five main effects and ten pairwise effects.
+`plan.json` lists the exact settings. `effects.json` reports effects
+on pellets remaining and win rate.
+
+The shortlist runs four configurations at 500,000 steps on three fresh
+training seeds: both controls, the best measured combination, and the top
+combination from the effects model. If the model and observed rankings agree
+on the top row, the observed runner-up fills the fourth slot. The strongest
+factorial candidate then faces ghost-hunting at 1M steps on three new
+training seeds and evaluation panels. The fixed budget is 15.4M training
+steps plus evaluation. Compare clears first and pellet coverage second.
+
+The board, six-plane encoder, curriculum, warm-up and remaining optimizer
+settings are held fixed. Use the confirmation results to pick an anchor for
+a separate fine-tuning run and test intermediate values of influential
+factors. Use `factorial-quick` for the reduced CPU pipeline check.
 
 ### 📖 Documentation Improvements
 - Recorded linear α sweep findings — α is not the main learning lever (Finding #10)
@@ -229,7 +391,7 @@ CI runs the same smoke on every change.
 
 - Start with 2 ghosts, Classic maze, default rewards.
 - Set **steps/frame** to 50–200 and raise **renderEveryN** for higher throughput.
-- Watch the **Moving avg score** chart; it should trend upward after a few hundred episodes.
+- Track full-board greedy wins. High moving-average score can coexist with zero clears.
 - The tabular default uses **epsilonDecay** = 0.999997; the linear default uses
   0.9995 with a lower exploration floor.
 
@@ -388,3 +550,24 @@ src/
 - **#32**: Fix stale tile on maze change; scale pellets; face pac mouth (D6.10–D6.13)
 - **#31**: Normalize linear features, shared key decode, peekMaxQ (D5.10, D5.12–D5.14)
 - **#30**: Fix double death penalty in collision loop (D4.9)
+
+### Optional headless native TensorFlow (CUDA)
+
+Use Node 22 with TensorFlow.js native 4.22 (Node 23+ removed a utility
+used by that release). Native packages are opt-in, not browser dependencies.
+
+```bash
+nvm use 22
+npm install --no-save --package-lock=false @tensorflow/tfjs-node-gpu@4.22.0
+npm run bench:cnn -- backend=native-gpu trainingSteps=512 trainEvery=16 warmupTransitions=16 batchSize=16 evalEpisodes=0
+```
+
+The runner checks actual CUDA device availability and executes a native kernel
+before constructing the CNN. It fails explicitly rather than falling back to CPU.
+The console and summary distinguish the requested backend from TensorFlow's
+registered backend name (`tensorflow`). Use `backend=cpu` for the existing
+JavaScript baseline, `backend=wasm` for WASM (currently limited training kernels),
+or `backend=native-cpu` with the optional `@tensorflow/tfjs-node@4.22.0`
+package installed instead. Native packages are not required for browser builds.
+Training speed and learning quality are separate measurements; linear remains
+the default trainer.

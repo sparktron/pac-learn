@@ -1545,3 +1545,1877 @@ exact count. The test uses a single baseline policy and model initialization.
 Do not promote the predictor. Investigate action-conditioned spatial inputs
 and selection of interventions on development games before another held-out
 comparison. No defaults changed.
+
+## 2026-12-05 — Action-centered predictor experiment preregistration
+
+**Hypothesis.** Action-centered local walls, power pellets, direction and ghost
+offsets improve whole-game wins compared with the baseline across five trained
+policies. Equal or lower total paired wins on the frozen test panels refutes
+the screen. Use baseline training seeds 7, 11, 23, 47 and 71 at 102,958 steps.
+For each, collect 100 training games starting at 21000000 and 30 validation
+games starting at 22000000, stride 15 and horizon 8. Train a 32-unit model
+for 40 epochs with seed 1, using the existing trainer. On 50 development games
+starting at 23000000 screen thresholds 0.1, 0.3 and 0.5, choose wins per
+policy, ties to fewer overrides and then higher threshold. Freeze each threshold
+and development override probability. Compare baseline, predictor and random
+control on four 50-game panels starting at 24000000, 25000000, 26000000 and
+27000000. Same game seeds pair all policies and variants. Report each panel,
+previous wins lost, overrides and simulator cost. These panels and development
+games are disjoint from model data. Treat this as a screen, not promotion.
+The checkout is based on 3c932a2 and is dirty with experiment code.
+
+**Observed.** All five development selections chose 0.5, each winning 17/50
+with 12–13 overrides. On the four held-out panels, baseline wins for seeds
+7/23 were 20/24/19/18 and predictor wins were 23/24/17/17. For seeds
+11/47/71 baseline wins were 20/24/20/18 and predictor wins were 22/23/18/17.
+Thus baseline totaled 408/1,000 and predictor 402/1,000, with 28 paired
+baseline wins lost. Random control totaled 378/1,000, losing 53 baseline wins.
+Predictor interventions were 57/61/57/61/61 and random interventions were
+43/50/43/50/50 by seed. The random control matches the development rate in
+expectation. These are 200 shared game seeds per policy, not 1,000 independent
+games. Several policies generated identical trajectories and trained models.
+The weakest pooled panel had 90/250 baseline and 85/250 predictor wins.
+
+Data collection required 1,237,649 simulator steps for each of seeds 7/23 and
+1,218,767 for each of 11/47/71, in addition to 102,958 policy training steps
+per seed. Each training set had 4,811–4,857 examples and each validation set
+1,337 examples. Validation log loss for the first model initialization was
+0.1247–0.1251 for basic inputs and 0.1078–0.1115 for spatial inputs. Raw
+per-game outputs, datasets, models and collection logs are in the gitignored
+bench-out/2026-12-05-action-spatial/ directory. The script defaults and
+preregistered seeds reproduce the experiment. Predictor training also ran four
+additional initialization seeds which were not used for threshold selection.
+
+**Decision and lesson.** The hypothesis was not supported in this screen.
+The new model intervened more frequently, but its improved offline prediction
+did not improve whole-game wins. Do not promote it or change defaults. Study
+paired losses and distribution shift caused by interventions before testing a
+new model. A first full test run timed out in the unrelated TensorFlow CNN test
+while lint and typecheck ran concurrently. A subsequent standalone test run
+passed all 297 tests. Lint and typecheck passed. The prior predictor model format
+is not accepted by the revised evaluator, which expects spatial model weights.
+
+## 2026-12-05 — Intervention loss replay preregistration
+
+**Question and hypothesis.** Are interventions causally responsible for the
+paired losses, and do post-intervention states differ from baseline training
+states? For each of the 28 paired baseline-win/predictor-loss outcomes from
+the action-centered screen, reproduce the original result, then suppress only
+the first intervention and continue using the predictor. Compare the outcome.
+For distribution diagnostics, compare nearest training feature distances for
+chosen actions before and after the first intervention. Use the same per-policy
+training dataset and evaluate distances on standardized nonconstant features.
+These distances are descriptive, sensitive to feature scaling and sampling,
+and do not establish a causal mechanism. Count duplicated game trajectories
+and report results for each policy as well as unique trajectories. The working
+tree is based on 3c932a2 with the uncommitted action-centered experiment.
+
+**Correction to the previous entry.** The five rows' lost baseline wins sum
+to 26, not 28. The preregistration above repeated the incorrect total. The
+per-policy table in test_history.md was correct. These 26 paired outcomes
+involve only six unique game seeds across the five policies.
+
+**Replay observations.** All 26 original predictor runs reproduced their
+recorded outcome, step count, pellets, capture status, interventions and
+eligible decisions. Every loss was a capture. Capture occurred on the first
+intervention in 23 outcomes and on the following move in three. Suppressing
+only the first override while keeping subsequent predictor decisions enabled
+recovered 21 wins, with per-policy counts 3/5/3/5/5 for seeds 7/11/23/47/71.
+This is a paired counterfactual under the simulator's seeded dynamics, not
+proof of generalization across independent games.
+
+In 23 of 26 losses the predictor assigned its selected alternative a capture
+probability of at least 0.5. The median predicted risk was 0.805. The rule
+requires the baseline choice to exceed 0.5 but permits an alternative that
+also exceeds 0.5 if it is relatively lower. These are model scores, not
+calibrated probabilities established for these states.
+
+**Distribution diagnostic.** Using standardized nonconstant spatial features,
+the nearest training-example distance had median 0.358 across 520 sampled
+pre-intervention states and 0.470 across the 26 intervention decisions. There
+were only three post-intervention decision states before capture, with median
+0.615. This metric mixes differing actions, sampling frequencies, correlated
+policies and game phases. It cannot demonstrate a distribution shift or identify
+its cause. Immediate captures leave too little post-intervention data for a
+meaningful comparison.
+
+**Decision and validation.** The replay suggests examining a rule that avoids
+switching to an alternative the model itself rates dangerous, alongside direct
+one-step collision labels. Test these hypotheses on fresh development and test
+games before deployment. No policy or defaults were changed. Replay traces,
+controls and replay-analysis.json are under the gitignored
+bench-out/2026-12-05-action-spatial/ directory. Re-run the analysis with
+OPENBLAS_NUM_THREADS=1 python3 scripts/analyze-intervention-replays.py followed
+by that directory path. Typecheck and lint passed. Trace mode was checked
+against all 26 original outcomes.
+
+## 2026-12-05 — Strict safety and immediate capture preregistration
+
+**Hypothesis.** A rule that only switches to an action predicted below a
+separate safety threshold will improve paired whole-game wins across five
+baseline policies. Adding a one-step capture prediction filter may further
+reduce previously won games lost. Equal or lower pooled wins than baseline
+refutes improvement in this screen. Existing spatial 8-step models are frozen.
+Train separate one-step spatial models on the same training and validation game
+seeds as the prior experiment, 100 and 30 games per policy, stride 15. Label a
+capture in the first branch step. Use the existing 32-unit network, 40 epochs,
+seed 1, and report class counts and held-out performance.
+
+Screen 8-step danger thresholds 0.3 and 0.5 and safety thresholds 0.1 and 0.3,
+with and without requiring one-step risk below 0.1. Use 100 fresh development
+games starting at 28000000 per policy. Select independently per policy by
+wins, then fewer interventions, then stable enumeration order. Freeze settings
+and match random override probability to the chosen development intervention
+rate. Evaluate 50 games in each panel starting 29000000, 30000000, 31000000,
+and 32000000. Share game seeds for paired comparisons, report per-panel wins,
+baseline wins lost and interventions. The baseline policies are the earlier
+five at 102,958 steps. No model or default will be promoted without clear,
+replicated whole-game improvement. Checkout based on 3c932a2 with uncommitted
+experiment and replay changes. NumPy 2.2.6, Node 24.16.0, single-threaded BLAS.
+
+**Observed.** Each immediate model saw 338–339 positive examples among
+4,811–4,857 training examples. Validation had 111 positives among 1,337
+examples per policy. At the fixed 0.5 diagnostic threshold, the first model
+initialization detected 100–101 of 111 captures, missed 10–11 and produced
+8–10 false positives among 1,226 noncaptures. This is separate from the 0.1
+filter threshold used during games.
+
+Development selected strict danger 0.5 and alternative safety 0.1 for every
+policy. Seeds 7/23 made zero overrides on development games, the other three
+made four each. Combined and strict were tied on every screened configuration,
+and stable enumeration chose strict. On the four frozen test panels baseline
+won 24/21/16/16 for seeds 7/23 and 24/21/17/16 for seeds 11/47/71. Strict
+and combined won 24/21/16/16 for 7/23 and 22/21/17/16 for 11/47/71. Random
+control won 24/21/16/16 for 7/23 and 23/20/17/16 for 11/47/71. Across the
+1,000 paired outcomes baseline won 388, strict and combined 382 each, and
+random 382. Strict lost six baseline wins, with 38 interventions total. Combined
+had the same wins and counts. Random also lost six baseline wins, with 18
+interventions. All three variants had an 80/250 weakest pooled panel. Shared
+game seeds and repeated trajectories mean the outcomes are dependent.
+
+**Decision and limitations.** No improvement was observed and the immediate
+filter produced no measured difference in this screen. Strict thresholds
+intervened rarely, so absence of benefit does not prove the immediate predictor
+is useless in other regimes. Retain the baseline defaults. The one-step labels
+were regenerated using the same seeded games as the earlier spatial data, at
+approximately 1.22–1.24 million additional simulator steps per policy. Game
+evaluation and model optimization add costs. The baseline did not receive a
+matched additional training budget, and these numbers are not an equal-compute
+comparison. Raw model, selected parameters, datasets, development and test
+outputs are under gitignored bench-out/2026-12-05-strict/. Each five-policy
+collection and test used parallel processes and OPENBLAS_NUM_THREADS=1 for
+training. A standalone test run passed all 297 tests, and lint and typecheck
+passed. A future experiment should use a fresh development set, target more
+informative alternatives or direct simulator lookahead, and include an
+equal-budget baseline before considering promotion.
+
+## 2026-12-05 — Short lookahead pilot preregistration
+
+**Hypothesis.** At decisions with model risk at least 0.3, eight-step
+lookahead improves full-game wins over the frozen baseline on held-out seeds.
+Measure two modes: the actual future environment RNG as a hindsight upper
+bound, and three alternate RNG continuations obtained by advancing the
+replayed environment RNG by 1, 17 and 53 draws. Roll out each legal action,
+then follow the baseline policy with an independently seeded tie RNG. Select
+the action with the most surviving branches, then most pellets eaten, with
+baseline action winning exact ties. Compare complete games, previously won
+games lost, environment calls including prefix replay and wall time. Starting
+screen: policy seed 7, 50 games 33000000–33000049. Use the existing 102958-step
+policy and spatial model seed 7. The checkout is dirty on 3c932a2. This pilot
+is an explicitly small initial gate, not a claim about generalization. If it
+shows a gain, expand to five policies and unseen panels, compare equal-budget
+training and distill labels. If it fails, report the result and determine if a
+different test is justified. Prefix replay costs are included, and the
+hindsight mode has access to future randomness unavailable to a real policy.
+
+**Pilot observation.** Baseline, exact-environment-RNG and sampled modes won
+11/50, 11/50 and 12/50 respectively. None lost a baseline win. They used
+14,637, 50,886 and 123,544 environment step calls, with 0, 3 and 6 overrides.
+Elapsed times were 0.829, 2.056 and 3.193 seconds under concurrent execution.
+The exact mode knows the environment RNG but uses an independent rollout tie
+RNG, so it is a hindsight diagnostic rather than a true upper bound. The one
+extra sampled win justifies a larger screen; it is not evidence of a durable
+improvement. Freeze settings and test five existing policies on four fresh
+panels of 50 games each, seeds starting 34000000, 35000000, 36000000 and
+37000000, with paired baseline and sampled modes. Include replay step costs.
+
+**Expanded sampled screen preregistered above — observed.** Baseline won
+72/200 for seeds 7/23 and 70/200 for 11/47/71. Sampled lookahead won 74/200
+and 76/200 respectively, without losing a baseline win. Panel counts and raw
+step costs are saved in bench-out/2026-12-05-lookahead/. These are shared
+game seeds and repeated behavior, so the aggregate 354 to 376 is correlated.
+Baseline play used approximately 62k environment steps per policy, and
+lookahead used 347k–406k including prefix replays. Because the screen improved,
+compare training each baseline for 102,958 plus the extra lookahead steps,
+and train a student on lookahead decisions from disjoint games. Freeze the
+student before evaluating it on the existing screen panels. Model and data
+collection simulator costs will be reported separately.
+
+**Student protocol.** For each of the five policies, collect teacher decisions
+on 100 games starting at 38000000, and validation decisions on 30 games
+starting at 39000000. Each legal action is labeled 1 if selected by the
+sampled-lookahead teacher and 0 otherwise. Fit the existing 32-unit action
+scorer for 40 epochs, seed 1. At the same risk trigger, the student selects the
+highest scoring legal action with baseline tie preference. Freeze the model,
+then evaluate baseline, teacher and student on four fresh 50-game panels
+starting 40000000, 41000000, 42000000, 43000000. No threshold tuning against
+these test games. Record teacher collection and runtime simulator costs.
+
+**Expanded and student observations.** On the initial four fresh panels,
+seeds 7/23 had baseline wins 21/16/20/15 and sampled wins 22/17/20/15.
+Seeds 11/47/71 had baseline wins 20/17/19/14 and sampled wins 22/19/19/16.
+Across paired outcomes this was 354/1,000 versus 376/1,000, with zero
+previous wins lost. Per-policy sampled evaluation costs were 346,749 or
+405,763 environment steps, including prefix replay, compared with 61,982 or
+61,965 baseline steps. The equal-budget training comparison trained to 387,725
+steps for seeds 7/23 and 446,756 for 11/47/71, then used the same per-game tie
+RNG for evaluation. Its wins by seed were 72, 72, 58, 58 and 72 (332/1,000).
+The budget matches the extra runtime steps over 200 games in this first screen,
+not the cost of building the risk model, CPU time or a lifetime deployment.
+
+On the separate student test panels, baseline won 24/15/22/18 for seeds 7/23
+and 24/17/21/16 for 11/47/71. Teacher lookahead won 25/17/27/19 and
+25/20/26/17, respectively. Student won 21/15/22/16 and 22/17/23/16.
+Pooled paired wins were 392 baseline, 440 teacher and 382 student. Teacher
+lost five baseline wins and student lost 35. Each uses the same 200 games per
+policy, and several policies produce identical trajectories. The pooled worst
+panel was 81/250 for baseline, 89/250 for teacher and 80/250 for student.
+The equal-budget trained policies won 79/79/65/71/79 (373 pooled) on these
+panels, using budgets calculated from the earlier screen. Equal-budget training
+on these panels is an approximate comparison because actual final-screen
+lookahead calls differ and risk-model training costs are excluded.
+
+Student training/validation contained 220/78 or 265/94 action examples per
+policy. Generating them required 233,546 or 284,365 simulator steps per policy,
+including full game play and replay prefixes. The teacher required 417,425 or
+502,606 steps per 200 final-screen games, while baseline play required 65,991
+or 66,311. The student required 63,173 or 66,328 runtime steps. These are step
+counts, not matched wall time. Separate risk model training and data collection
+are extra costs for teacher and student. Raw run JSON, models, step counts,
+per-game results and logs are in gitignored bench-out/2026-12-05-lookahead/.
+
+**Interpretation and decision.** Sampled lookahead is promising across these
+panels but costs many more simulator calls and has not been tested in the GUI.
+The student failed to reproduce the teacher gain. The small, imbalanced action
+set and distribution shift are possible explanations, not demonstrated causes.
+The lookahead feature is an experimental benchmark, not a tuned setting of the
+existing trainer. Keep shipped defaults unchanged pending independent seeds,
+full compute accounting, and a usable implementation. No learned model was
+promoted. Actual environment RNG continuation was used only in the hindsight
+pilot, not the sampled test. Replay prefix observations were subsequently checked
+for ten pilot games, reproducing their previously recorded outcomes and costs.
+An unrestricted test run had two unrelated timeout failures under heavy host
+load. Re-running with two workers passed all 297 tests. Typecheck and lint
+passed. The simulator snapshot check covers observable state and pellet count,
+not a direct comparison of every private field.
+
+## 2026-12-05 — Research on game-learning approaches
+
+**Question and hypothesis.** Which research-backed direction is most likely to
+improve held-out wins within this project's compute and browser constraints?
+The working hypothesis is that the existing simulator can provide stronger,
+cheaper training signals through search and interactive imitation. It would be
+weakened by a fresh test showing no benefit from properly sampled search, by
+an equal-budget full-board value learner winning consistently, or by failing
+to train a student that retains the search gain.
+
+**Evidence.** Rainbow combines value-learning improvements and studies their
+contributions on Atari (https://arxiv.org/abs/1710.02298). AlphaZero uses
+search and learned networks in deterministic board games
+(https://arxiv.org/abs/1712.01815). DAgger aggregates expert labels on
+learner-visited states (https://proceedings.mlr.press/v15/ross11a.html).
+EfficientZero learns dynamics for image-based planning
+(https://arxiv.org/abs/2111.00210). Procgen emphasizes generalization across
+game instances (https://proceedings.mlr.press/v119/cobbe20a.html), and the
+statistical-precipice paper motivates uncertainty estimates for few runs
+(https://proceedings.neurips.cc/paper_files/paper/2021/hash/f514cec81cb148559cf475e7426eed5e-Abstract.html).
+These results do not establish relative performance on our simulator.
+
+**Project measurements.** The latest lookahead screen produced 440 versus 392
+wins on 1,000 correlated policy-game outcomes, while the student scored 382.
+The sample uses 200 game seeds shared across five policies, some of which
+behave identically. A 20,000-replicate bootstrap over the 200 paired game
+seeds, averaging the five policies and using seed 7, gives a conditional 95%
+interval of +1.8 to +8.2 percentage points. This does not account for uncertainty
+in selecting or training policies, repeated experiments, or dependence beyond
+shared game seeds. It must not be interpreted as a generalization guarantee.
+The sampled search advances the replayed environment's existing RNG by fixed
+counts. Those continuations are correlated with the actual hidden RNG state;
+they are not verified independent samples from the conditional distribution.
+The earlier equal-step comparison omitted risk-model training and did not
+match wall time. These are limitations of the current evidence.
+
+**Decision.** Prioritize correcting and benchmarking stochastic simulator
+branching, then test interactive search-guided learning with a full-board
+policy and learner-visited states. Run a direct full-board Double-DQN baseline
+as a competing hypothesis under the same total simulator and wall-time budget.
+Preserve seeds, separate policy training, development and final tests, report
+paired uncertainty and per-policy scores, and measure search and model training
+costs. Do not implement a learned world model or full AlphaZero system before
+simpler experiments establish a need. Main risk is that search-based gains
+vanish when independent ghost futures and total cost are accounted for. If
+that happens, prioritize the direct neural learner. This research did not run a
+new learning experiment. Source review date 2026-12-05.
+
+## 2026-12-06 — Frozen teacher verification and replication protocol (before runs)
+
+Hypothesis 1: a branch taken mid-episode has exact dynamics through termination,
+and independent branch execution leaves every live transition and RNG draw intact.
+Use fixed engineering seeds 101–104, heatmap, multiple ghosts and short phase
+changes, plus a direct teacher common-future / live-stream test. Any mismatch
+blocks outcome interpretation. Copy only mutable episode state; maze topology is shared.
+
+Hypothesis 2: the fixed risk ≥0.3, three-future, eight-move rule improves
+classic full-board wins after removing access to the simulator RNG. Compare
+frozen linear, legacy prefix replay, exact fork with legacy offsets, independent
+fork. Use all five historical 102958-step policies and their spatial risk heads.
+Screen on 50 consecutive games at each of 51000000, 52000000, 53000000,
+54000000. Reserve 50 each at 61000000–64000000 (million increments) until
+all learners and comparisons are frozen. Fit student data only at 55–58
+million if applicable. Planner seeds come from a separate schedule, fixed per
+game slot and split; the corrected planner receives neither live seed nor live
+tie RNG. Replay and legacy fork must agree game by game. Charge actual live,
+prefix and branch steps. Gate interactive training on a positive lower endpoint
+of a paired 95% percentile bootstrap (20000 draws, seed 7, resample game seeds
+with the five outcomes together) and positive point gains in both historical
+behavior groups. Repeat on confirmation for promotion. Record weakest panel,
+gain/loss, seed-specific outcomes, elapsed time, full and triggered browser
+decision p95; require triggered p95 ≤16.7 ms on this machine. Use separate
+latency games starting 59000000. No search retuning. Prior panels are development.
+
+**Verification and screen outcome.** Five fork tests passed. Legacy replay
+and offset forks agreed on terminal outcomes, action hashes, interventions,
+queries and branch steps on all 1000 policy-games. Prefixes cost 1,988,061
+additional steps. Corrected search gained 41 and lost zero versus 376 baseline
+wins, +4.1 pp [1.8, 6.8] conditional on the five policies. Both behavior groups
+improved. Proceed to interactive collection. Historical risk data and policies
+remain frozen. A direct headless Chrome launch encountered a sandbox socket
+restriction; browser timing remains a separate acceptance criterion.
+
+### DAgger protocol (before labels or student evaluation)
+Hypothesis: querying on student trajectories improves frozen search-free wins
+over querying on teacher trajectories. Compare the same three rounds of 128
+distinct triggered decisions per arm and policy, with game starts at 55, 56 and
+57 million. First round shared teacher bootstrap. In later rounds execute either
+the teacher or the previous round's local student while labeling every triggered
+decision; truncate collection exactly at quota. No queries outside the fixed
+danger gate. Log each candidate and its three rollout outcomes, ties, original,
+best, and runner-up margin. Use all labels, including zero-margin examples.
+Use a 7-neighbor action-value residual relative to the baseline action, inverse
+distance weighting, baseline tie preference. Compare local and local plus
+full board (full-resolution walls, remaining food, Pac-Man and ghost states)
+using identical decisions independently in each arm. Freeze all four at 384
+queries. Primary learned candidate is full-board DAgger; report all four on
+the screen and untouched confirmation regardless of ranking. Learned promotion
+requires the same paired gain, two-group and latency rules as the teacher,
+on both splits. Separate inference (no branches) from collection, and log
+per-round wall time. No threshold selection.
+
+### Independent Double-DQN feasibility protocol (before throughput or fixture)
+Use existing 235540-parameter TF.js agent on CPU, seed 7, bounded 128 simulator
+steps, batch 8, update every 16, replay 512. Check a terminal one-move fixture
+with two legal actions: use equal positive/negative examples and require the
+initially disfavored action to become greedy within 32 updates. Require finite
+loss and nonzero updates on complete environment/encoder/replay/optimizer path.
+Choose main training caps from this timing, before checking any DQN win rate.
+
+**Feasibility observed / main budget locked before DQN win evaluation.** TF.js
+CPU completed 128 steps / 8 updates in 8.423 s; terminal two-choice bandit on
+a real board switched from action 3 to rewarded action 2 after one balanced
+replay update. This exercises the optimizer, not long-horizon credit assignment.
+Compare from-scratch linear and CNN at 512 and 2048 training steps, plus a
+separate 45-second training-clock cap (freeze at the last completed transition;
+allow one in-flight step). Two independent training seeds 7 and 11. Standard
+classic board, two ghosts, full density, no curriculum, max 1000. CNN batch 8,
+replay 512, update every 16, target sync every 64 optimizer updates, otherwise
+existing agent defaults. Eval disabled during training. Use 200 shared screen
+and 200 confirmation games for each frozen point; deterministic greedy CNN;
+training and inference times separate. CPU training, WASM frozen inference
+if available. Count full danger dataset train+validation, linear parent and
+collection for search/student before admitting them at a matched budget.
+Also train linear to the exact inclusive training-step totals of corrected
+teacher and primary student per policy; no tuning. Report separate per-deployment
+game search cost. Measure historical risk collection and head fitting wall cost
+by replaying their recipe; identify original timings absent from artifacts.
+Only promote the primary student after replicated gain and latency gate, with
+comparison against the inclusive-step linear control.
+
+**Confirmation lock.** Both from-scratch CNN seeds completed the fixed-step and
+45-s arms; both inclusive linear controls completed for every parent. Risk
+recollection reproduced the historical head parameters for each behavior group.
+Weights, labels and control policies are recorded in frozen.sha256 before running
+61–64 million. Screen DAgger-board reached 390 vs 376 [+1.4 pp, interval
+−1.3 to +4.3]; the primary student already misses the screen promotion rule.
+Evaluate all prespecified arms anyway. No student, budget, feature weight,
+tie rule, danger threshold or seeds changed after the screen.
+
+### 2026-12-06 — Frozen confirmation, compute accounting and decision
+
+**Teacher verification.** The exact fork copies moving actors, scores, mutable
+planes, configuration, PRNG, phase and counters. Static maze topology is shared.
+A seeded planning fork starts a new ghost stream. Each corrected query draws
+three pairs of ghost/tie seeds once and restarts each pair for every legal
+candidate. The policy used for the live tie break stays separate. Tests cover
+midgame equality through termination, sibling isolation, capture, final-pellet
+win, and invariance to perturbing the hidden live RNG. The archived replay
+script independently matched the new replay arm's outcome, step count, captures,
+pellets, overrides, queries and simulator calls on all 50 seed-7 games at
+51000000. Replay and offset forks matched the action hashes, branch counts and
+per-game results across both complete splits. The legacy timing includes its
+original replay consistency check.
+
+**Evidence.** On the held-out 61–64 million panels, corrected search won
+358/1000 paired policy-game outcomes against 313 baseline. It gained 48 and
+lost 3, involving 11 distinct game seeds with gains and one with losses.
+The paired game-seed interval is +1.8 to +7.6 pp around +4.5 pp. Both behavior
+groups improved by 9/200; the worst pooled panel rose from 40 to 70 wins out
+of 250. Legacy replay and legacy fork each won 356. Faster copying removed
+1,771,728 prefix steps. The independent-futures change alone was +0.2 pp
+[−1.3,+1.7] vs the offset fork. Corrected search averaged 325.3 live + 26.2
+branch steps per deployed game, compared with 308.5 live for baseline.
+
+**Search-free learning.** Per arm and policy there were exactly 384 distinct
+(game, decision-step) queries, 796–800 candidate rows, three futures per
+candidate and 139–147 decisions tied for best. The memory-based scorer learned
+the rollout value difference from each alternative to the frozen baseline move.
+A survival advantage takes precedence over all 24 possible collected pellets.
+In the full-board arm a cellwise board mismatch fraction augments squared local
+feature distance. DAgger's roll-in used the previous round's local student.
+Both representations were fit on the exact same examples within each arm.
+Teacher occupancy won 334 and DAgger 337 on confirmation for either input.
+Their direction of difference reversed from the screen. Full-board DAgger
+gained 34 and lost 10 vs baseline, +2.4 pp [−0.2,+5.3]; its screen interval
+also crossed zero. Equal board/local win counts coexist with differing game
+lengths. Agreement on endpoints does not imply identical policies.
+
+**Independent learner.** The small-budget Double-DQN learned the terminal
+fixture but won zero full boards for each of two training seeds at 512 steps,
+2048 steps, or 45 training seconds on each evaluation split. At 2048 steps
+the matched linear learner won 121/400 on confirmation; at 45 seconds it won
+118/400. The clock allowed 912 and 944 CNN transitions, including one
+in-flight step. The result applies to this CPU, replay/update schedule and
+short horizon of training. It does not settle long-run CNN performance.
+The original CNN bench evaluated panels concurrently on one mutable environment
+and epsilon setting. Its evaluation now uses an isolated game and sequential
+panels; the study's checkpoint evaluator independently resets for each seed.
+
+**Cost and limitations.** Each corrected teacher embeds 1.322–1.341 million
+upstream training steps. Interactive label collection adds 97,257 or 111,774
+steps per student. Frozen-head reproduction charged the historical train and
+validation collection and all ten model fits. No prior threshold-screen cost
+or historical engineering effort is charged; the risk rule was an existing
+frozen input. Linear at the teacher's inclusive training budget won 298/1000
+vs search's 358; linear at the DAgger budget won 304 vs its 337. Full per-game
+live, prefix, branch and time costs are in test_history.md and paired-games.csv.
+The 45-s comparison is under shared-host load. The pipeline's summed measured
+upstream time exceeded this cap; search is unavailable from scratch at the
+512/2048-step checkpoints. Time and simulator steps answer different questions.
+
+Five trained parents yielded two repeated behavior groups. The interval treats
+game seed as the sampling unit; it is conditional on these five specific fits,
+the planner schedule and the fixed classic maze. Browser latency is unverified.
+Headless Chrome hit a sandbox socket restriction, and the connected browser
+declined the local-file benchmark URL. Node v24 triggered p95 was 2.68–4.31 ms
+for corrected search, 67.43–76.25 ms for replay and 0.96–1.10 ms for the
+full-board DAgger student. These timings exclude rendering and cannot close
+the prespecified browser gate.
+
+**Decision and reusable lesson.** Retain the linear default. Search replicated
+under independent futures; the primary learned policy missed the replicated
+win criterion. The low-cost operation to verify on a deployment browser is
+corrected search on triggered decisions; all-decision p95 misses that tail.
+Preserving counterfactual action scores makes the ties auditable. Whole-game
+evaluation exposed a difference that the training query count alone could not.
+
+**Run and audit.** From the repository root, with the Dec 4 plateau parents and
+Dec 5 action-spatial artifacts present, use Node 24 and Python with NumPy.
+The reproduction driver uses a new output directory and runs jobs serially;
+wall-clock checkpoints and timings vary with host contention. The measured
+runs parallelized independent policies. All weights/label SHA-256 checks
+passed after confirmation. The complete test suite passed 304 tests, and
+typecheck, lint and production build passed.
+
+```bash
+bash scripts/reproduce-policy-study.sh bench-out/dec06-reproduction
+out=bench-out/2026-12-06-policy
+sha256sum -c "$out/frozen.sha256"
+python3 scripts/experiment-tables.py "$out"
+python3 scripts/teacher-browser.py "$out"  # actual headless Chrome on an enabled host
+```
+
+For a standalone DQN reproduction, run the smoke and fixture commands in the
+driver, then `bash scripts/policy-controls.sh "$out" 7 cnn` on a new output
+path. Run `node_modules/.bin/vite-node scripts/control-eval.ts cnn
+"$out/cnn-7-2048" confirm` to play the frozen checkpoint greedily.
+The measured directory contains per-game JSON and CSV, labels with per-future
+outcomes, float32 CNN checkpoints, model hashes, Node timings and an offline
+browser benchmark. The compact study archive contains these results, the
+inputs needed by the reproduction driver, and the source working tree used.
+
+## 2026-12-06 — Browser timing correction and disagreement study preregistration
+
+The previously outstanding measurement now exists in the shared checkout.
+The browser-7-corrected and browser-11-corrected JSONs in the frozen study
+directory identify Linux HeadlessChrome 158. Triggered p95 is 1.1/1.2 ms on
+52/64 decisions, max 2.3/2.8 ms. This passes the 16.7 ms decision-time gate
+on that host. Rendering and other devices remain outside this measurement.
+
+Hypothesis: a second search-free residual fitted to terminal wins at disagreements
+improves the frozen full-board DAgger student. Run representatives 7 and 11,
+equal weighted, no duplication of the other three parents. On student
+trajectories starting at 71000000, query the fixed teacher at 256 gated
+decisions per fit. At every disagreement evaluate all legal first moves with
+eight independent paired ghost/tie streams, finishing each branch with the
+same unmodified student. Separate live, planner and terminal-rollout streams.
+Save every paired outcome. Fit the existing full-board seven-neighbor residual
+on those disagreements, treating the frozen student move as the reference and
+terminal win count as the value. Apply this residual at the same gate; ties
+retain the frozen student. No tuning. Freeze before fresh screen 72–75 million
+and confirmation 76–79 million (50 seeds per million). Compare both students,
+linear and corrected search in complete games. Require lower endpoint of
+paired game-seed bootstrap (20000 draws, seed 7) above zero versus both linear
+and frozen student in both splits before considering promotion. Failure ends
+this intervention. Measure collection and branch costs separately.
+
+**Observed and decision.** The updated student lost 7.0 pp on screen and 9.75 pp
+on confirmation versus the frozen student. On confirmation its overrides gained
+8 and lost 47 policy-game wins. Reject the correction. Across 64 development
+disagreements the teacher won more sampled continuations at 27 states, tied at
+20 and won fewer at 17. Eight futures per candidate are a noisy estimate of the
+terminal value. The correction was fitted exclusively on disagreements but
+queried throughout the danger gate; inference could override at states far
+from its training neighbors. This is a possible contributor, not a causal
+finding. Preserve the linear training default; the corrected search is the
+browser-qualified optional player candidate. No application UI changes in this
+experiment. Both frozen label hashes verified. From the repo root reproduce with:
+
+```bash
+out=bench-out/disagreement-reproduction
+for phase in collect screen confirm; do
+  for policy in 7 11; do
+    node_modules/.bin/vite-node scripts/disagreement-study.ts "$phase" "$policy" "$out"
+  done
+done
+python3 scripts/disagreement-results.py "$out"
+```
+
+## 2026-12-06 — Frozen corrected lookahead in the normal browser watch path
+
+**Hypothesis and scope.** The seed-7 frozen corrected teacher can be offered
+as an inference-only watch player without crossing the active learner's
+weight ownership or changing its training defaults. Falsifiable gates:
+action-for-action parity through termination, nonzero search interventions,
+no live RNG consumption, an exclusive live-step owner across watch/training/
+human transitions, and a production build independent of benchmark artifacts.
+The earlier 358/1000 vs 313/1000 confirmation and standalone Chrome latency
+decision remain the basis for selecting this player; no new training or
+win-rate promotion was attempted.
+
+**Implementation.** Extracted the existing capture encoder and corrected
+decision into `src/rl/captureFeatures.ts` and `src/rl/lookahead.ts`; the
+headless teacher calls the same corrected decision. Preserved 0.3 danger
+gate, three shared sampled ghost/tie futures, eight steps, survival-first
+ranking (25× survival + pellets), baseline-first exact ties and random greedy
+rollout ties. Forks use a planner-owned RNG; the UI initializes the planner
+from browser crypto independently of the live game seed. The separate
+`FrozenLookaheadPlayer` only calls greedy inference; the active agent is not
+loaded, replaced, trained, or saved by selecting it.
+
+The packaged `src/rl/frozenLookahead.json` contains the nine weights,
+feature version/maze/ghost metadata, 121×32 spatial input matrix and the
+matching biases/output parameters, training seed and SHA-256 provenance.
+The exact sources from teacher-panel.ts were verified against frozen.sha256:
+`bench-out/2026-12-04-plateau/102958/policy-latest.json`
+(4a9891355b2deb71018ecf7e4c82ee994278016e4d7c2aacd71707223aca20db)
+and `bench-out/2026-12-05-action-spatial/model-7.json`
+(f14264c0fa8e3d31d9d6ef7ce9468fb4eebfc2f25b648a74e7935c46accf0873),
+runs.spatial[0].parameters. Training-only hyperparameters are not bundled;
+the existing linear defaults satisfy the loader contract but are not used
+by greedy inference.
+
+**Lifecycle and compatibility.** Configuration → Environment → Mode now
+offers AI watch · current agent, AI watch · 8-move lookahead and Human.
+Changing mode stops training; Training/Space starts the active learner and
+Pause resumes the selected watch mode. The watch timer is cleaned up and
+guards against a running trainer or stale callback. Human keys also respect
+training ownership (a pre-existing overlap). Trainer replacement/unmount
+stops its loop. Lookahead starts a fresh board when selected or resumed,
+automatically resets after termination, and pauses with required settings
+listed when incompatible. The validated dynamics are pinned independently
+of future trainer defaults (classic full board, two classic ghosts, one
+player, default movement/release/phase/capture/power/timeout settings).
+Rewards, region key and classic-irrelevant heatmap parameters need not be
+matched: these do not enter the gate or Q ranking. No automatic changes to
+training settings. Q-value overlay is explicitly labeled active learner;
+the frozen-player identity is visible in configuration and the environment
+panel. Linear remains the default training algorithm.
+
+**Validation.** App component tests exercise actual watch callback, mode
+selection, reset, training start/pause, a training frame, stale callback,
+human arrow ownership, switching back to the identical learner instance
+and checking weights before/after watch, and incompatible ghost count with
+restoration. Frozen-player test compares every selected action with headless
+reference for seeds 61000000–61000011, live ties seed XOR 0xE0A1, planner
+stream seed 876215 (confirmation schedule). Original pre-extraction archived
+action hashes, trigger counts, changes, lengths and pellet counts match;
+17 triggers, one action change, two wins, 12 complete games. At every step
+compare the next RNG value on copies and compare transition results against
+an untouched fork. 308/308 tests in 31 files; typecheck, lint, build and
+git diff --check pass. An isolated source copy with dependencies and scripts
+but no bench-out also builds (299 kB JS, 110 kB gzip).
+
+**Latency and limitations.** New `scripts/frozen-player-latency.ts` measures
+the browser-facing player's full decision in Node v24.16.0, using five warmup
+and 50 measured games on the historical timing schedule. 15,776 decisions,
+52 triggers, four changes, triggered p95 2.132 ms, max 3.376 ms; observation,
+legal mask, gate and search included, live step/render excluded. Artifact:
+`bench-out/2026-12-06-policy/browser-player-node-integration.json`. The
+normal app records bounded User Timing `lookahead-triggered` measures for
+browser inspection. Integrated real-browser check blocked: local Chrome
+headless crashpad socket setsockopt returned Operation not permitted;
+Vite preview bind 127.0.0.1:4173 returned listen EPERM. No new integrated
+Chrome p95 or visual rendering claim. Historical standalone HeadlessChrome
+158 seed-7/11 p95 1.1/1.2 ms (52/64 triggers) remains the only actual browser
+measurement; it excludes rendering and passed the 16.7 ms gate.
+
+**Decision and lesson.** Implemented optional frozen watch player with
+validated dynamics, unchanged default trainer and separate policy ownership.
+Browser UI rendering and integrated latency remain outstanding on an
+enabled host; inspect performance.getEntriesByName('lookahead-triggered')
+after watching several complete games. Retire disagreement-trained variant;
+no further DAgger or DQN runs needed for this integration. Archived
+trajectory hashes protect against a shared-code refactor making both
+reference and production agree on the same wrong behavior.
+
+## 2026-12-06 — Three custom tuning slots and exploration reset
+
+**Hypothesis:** saving the editable Tuning-tab parameters separately from
+learned policy state permits repeatable tuning changes without losing weights,
+and resetting epsilon to the configured starting value (rather than its
+decayed live value) makes a new training session predictable.
+
+**Change:** three independent browser-local slots under Configuration →
+Tuning, each with Save/Overwrite and Load. Slots store reward configuration,
+alpha, gamma, starting epsilon, epsilon decay, and heatmap rates; they do not
+store weights, algorithm selection, maze, or runtime settings. Loading pauses
+training, applies the saved tuning, and preserves weights. Corrupt storage
+is ignored; failed persistence is reported as session-only. The starting
+epsilon is tracked separately from the live learner's decaying epsilon,
+updated upon explicit edits or loading a slot, initialized to the algorithm
+default (linear 0.3, tabular 0.5), and restored by Reset and Reset Q. Algorithm
+changes restore their respective starting defaults. No training defaults
+changed.
+
+**Validation:** added App regression tests for three slots, independent
+overwrite, reload persistence, saving the starting rather than decayed
+epsilon, and Reset restoring custom/default epsilon without changing
+weights. Initial lint flagged callback declaration ordering; moving the
+handler after its stable render callback resolved it. Full suite 310 tests
+in 31 files passed; typecheck, lint, production build and git diff --check
+passed. Real-browser visual verification was not performed. No learning
+experiment or win-rate claim.
+
+**Decision / lesson:** keep slots scoped to tunable parameters, not policy
+snapshots. Distinguish an exploration schedule's initial parameter from
+its mutable runtime state.
+
+### 2026-12-06 — Optional native TensorFlow headless CNN backend
+
+**Hypothesis:** native CUDA may increase CNN throughput at identical replay,
+batch and update settings; it need not alter the browser or linear learner.
+Added a Node-only adapter in scripts/tensor-backend.ts and explicit
+native-gpu/native-cpu selections in scripts/cnn-bench.ts. Optional native
+packages are loaded only on request, checked for a shared TensorFlow engine,
+correct device/package, and a matrix multiplication smoke before model
+construction. Node 23+ is rejected for native 4.22; no CPU fallback on a
+GPU request. Existing default CPU and WASM paths remain unchanged.
+Summary and console record the requested backend separately from the
+registered backend. README documents installation and invocation.
+
+**Validation:** user terminal confirmed Node 22.23.5, RTX 3090 with 21799 MB
+available and successful native matrix multiplication (TF32 enabled).
+Node 24 previously failed on removed util.isNullOrUndefined. Agent sandbox
+with Node 22 loads the native package and shares the learner engine, but
+CUDA_ERROR_NO_DEVICE (/dev/nvidia0 absent) correctly aborts. Duplicate
+TFJS kernel registration warnings precede the device check under vite-node.
+CPU smoke: 32 steps, batch 16, update every 16, warmup 16, two updates,
+23.5 steps/sec (bench-out/native-adapter-cpu-smoke/summary.json).
+This tiny smoke is not a throughput comparison. Native CPU package not
+installed or tested. Typecheck, lint, build, full 310-test suite passed.
+No native CNN learning or CUDA throughput measurement yet.
+
+**Decision / lesson:** expose native acceleration as opt-in research tooling,
+not a new learning default. Verify a real GPU rather than trusting the
+generic tensorflow backend label. Compare matched training budgets on
+the user's GPU-enabled terminal before choosing a faster research runtime.
+
+### 2026-12-08 — Native CUDA training confirmed on user host
+
+The completed user-host GPU benchmark at bench-out/gpu-7-clock/summary.json
+confirms native TensorFlow CNN training, not just matrix multiplication.
+Seed 7, 45.013 seconds, batch 16, replay 50000, target sync 2000, curriculum
+0.9, warmup/update interval 16: 27344 steps, 1709 updates, 607.47 steps/s,
+37.97 updates/s, 668 completed episodes, zero training wins, no evaluation.
+The earlier seed-7 CPU reproduction (bench-out/dec06-reproduction/cnn-7-clock/
+summary.json) recorded 2448 steps, 153 updates, 54.33 steps/s in 45.055 s.
+Observed throughput ratio 11.18x, but the CPU used batch 8, replay 512,
+target sync 64, curriculum 0 and warmup 8. Therefore this is not a matched
+hardware-only comparison. No policy quality improvement established.
+Decision: GPU runtime viable for further CNN research; keep linear default.
+Next: matched CPU/CUDA throughput and independent full-board evaluation.
+
+### 2026-12-08 — Million-step native GPU CNN gate failed
+
+Hypothesis: sufficient CUDA training experience would produce a useful
+full-board CNN policy. Inspected completed user-host seed-7 run
+bench-out/gpu-7-1m/summary.json, evals.csv and online.f32.
+Configuration: 1M steps, batch/warmup/update interval 16, replay 50000,
+target sync 2000, gamma .997, learning rate .001, curriculum .9.
+Training took 1847.279 s (541.34 steps/s), total including evaluation
+1905.418 s; 62500 updates, 12728 completed episodes, zero training wins.
+Greedy evaluation: zero wins across four panels of 100 full-board games.
+Mean score 112.06; best remaining-pellet count 184. Final loss 5.9671.
+No new code or tuning promotion. GPU throughput is validated, but policy
+quality failed. Do not blindly extend the same configuration; investigate
+reward scale, action distribution, replay/target dynamics, and curriculum
+effects using short diagnostic runs before another long training budget.
+Linear remains the default and corrected lookahead remains the optional
+frozen watch player. A single seed does not rule out all CNN architectures.
+
+### 2026-12-08 — CNN checkpoint diagnostic and actual tensor update fixture
+
+Hypothesis: the failed million-step model may have a broken update path or
+a curriculum-specific policy collapse. Added read-only scripts/cnn-diagnose.ts
+and an actual tensor update regression to src/rl/cnnDqn.test.ts. Loaded the
+235540 finite checkpoint parameters into the same model on CPU; 12 new seeds
+5000000..5000011 each for initialized, trained and random legal policies,
+full and depleted boards. Raw per-game traces (aggregate episode metrics),
+Q ranges, rewards, action counts and visitation heatmaps:
+bench-out/gpu-7-1m/diagnostic-cpu.json. No checkpoint modifications.
+Full board trained: 5.5 pellets/game, 95.39% reversals/revisits, 11 aggregate
+visited tiles; initial 8 pellets, 94.64% reversals, random 16.67 pellets,
+41.18% reversals. Depleted trained 20.92 pellets/game, 43.57% reversals;
+initial/random both zero pellets. All groups zero wins.
+Full-board trained legal Q range 180.64..215.91, mean 196.49 despite
+negative observed mean reward -2.1785; depleted range 22.96..1041.77.
+This is consistent with optimistic bootstrapping but not a proof of divergence.
+Source audit: encoder omits last action (reward depends on it), ghost headings,
+release/phase timing and edible countdown; partial observability is verified,
+causal impact not yet isolated. Target sync interval counts updates, not
+environment steps (2000 updates = 32000 steps at interval 16).
+Actual tensor fixture predicted loss 5.5, observed 5.5, online chosen bias
+1 -> 1.00100005, target unchanged until sync, sync passed. Same fixture
+included in diagnostic CLI for backend parity on user host. CPU only here
+because /dev/nvidia0 absent. 311 tests, typecheck, lint and build passed.
+Decision: no architecture change or default promotion. First isolate curriculum
+using identical full-board vs .9 training budgets and track intermediate
+progress; separately evaluate prior-action representation and reward scale.
+Historical replay/gradient statistics were not saved and cannot be recovered.
+
+### 2026-12-08 — Native GPU checkpoint diagnostic parity
+
+Hypothesis: native CUDA numerical behavior could explain the CNN collapse.
+Compared user-host diagnostic-native-gpu.json to diagnostic-cpu.json in
+bench-out/gpu-7-1m using the same checkpoint and 72 evaluation games per
+backend. Fixture output identical (loss 5.5, online update, isolated target,
+subsequent sync). Every recorded non-Q/gap field matched across all six
+policy/board groups, including episode outcomes, action counts and visitation
+heatmaps. Maximum absolute difference among aggregate Q statistics was
+2.861e-5; aggregate gap statistics 1.221e-4. No behavioral discrepancy found.
+Limitation: checkpoint inference and one controlled update are not parity
+of complete training trajectories or replay handling. Decision: proceed to
+matched curriculum screen, no backend or architecture change. Lesson: isolate
+backend correctness from training-distribution effects before changing models.
+
+### 2026-12-08 — CNN curriculum screen (native GPU)
+
+Hypothesis: 90% depleted-board starts produce a training distribution poorly
+matched to full-board play. User-host fresh seed-7 runs, 100000 steps each,
+6250 updates, batch/warmup/trainEvery 16, replay 50000, target sync 2000,
+gamma .997, learning rate .001, initial epsilon .3, decay .9995, floor .05.
+Only configured treatment: curriculum .9 versus 0. Four existing evaluation
+panels, 50 games each. Artifacts bench-out/cnn-curriculum-{0.9,0}/summary.json
+and evals.csv. Mean score 234.00 versus 674.61 (+188.3%), improvements on all
+four panels; best remaining pellets 254 versus 165. Both 0/200 eval wins
+and zero training wins. Training throughput 165.81 versus 529.22 steps/s;
+reason for runtime discrepancy unknown. Episode-based exploration decayed
+further with curriculum (.10740 versus .16921); shared RNG stream also means
+training game seeds differ after curriculum draws. These are limitations on
+causal attribution. No weights saved in either run, so reversal diagnostics
+unavailable. Decision: set isolated CNN bench curriculum default to 0 based
+on higher eval score, not a claim of improved win rate; linear GUI/headless
+and environment defaults unchanged. Confirm on additional seeds with saved
+weights and intermediate budgets before a longer run. Lesson: match the
+training distribution to deployment and distinguish score from actual wins.
+
+### 2026-12-08 — Independent seed-11 curriculum replication
+
+Hypothesis: zero curriculum score gain reproduces on another training seed
+and is accompanied by better full-board navigation. Same 100k-step GPU
+configuration as seed 7 except seed 11, saveWeights=1. Both 6250 updates,
+zero train wins and 0/200 eval wins. Mean score .9: 237.09; zero: 1322.17.
+All four panels improved again. Combined seed-7/11 mean 235.54 vs 998.39.
+Saved checkpoints in bench-out/cnn-curriculum-seed11-{0.9,0}/online.f32.
+Ran CPU checkpoint diagnostics on both (same 12 development seeds per
+policy/board); tensor update fixture passed both. Full-board trained
+pellets/game 26 vs 89.42, reversal 41.44% vs 13.15%, revisits 47.65% vs
+19.39%, aggregate tiles 26 vs 113. Depleted-board pellets/game 8.33 vs 0;
+zero curriculum did not learn to generalize to this distinct start state.
+End exploration .08912 vs .15341, shared RNG caveat remains. Training rates
+321.91 vs 599.45 steps/s, cause not isolated. Decision: retain zero CNN
+curriculum default; next evaluate fresh full-board models at intermediate
+step budgets; no architecture or production linear changes. Lesson: score
+and behavior gains can replicate without a single win; qualify on win rate.
+
+### 2026-12-08 — Full-board CNN learning curve through 1M steps
+
+Hypothesis: with curriculum removed, additional training may improve full-board
+win rate. User-host native GPU, fresh seed-11 initializations at 250k and 1M
+steps, same configuration as 100k zero-curriculum baseline (batch/warmup/interval
+16, gamma .997, LR .001, replay 50k, target sync 2000 updates, epsilon .3/.9995/.05).
+Four existing 50-game panels; checkpoints saved under
+bench-out/cnn-full-seed11-{250000,1000000}. Mean eval scores across budgets
+100k/250k/1M: 1322.17/1027.33/1881.97. All zero training and eval wins.
+Best remaining pellets 178/190/146; both newly trained models reached epsilon
+floor. Training rates 570/564 steps/s. CPU checkpoint diagnostics on same 12
+full and 12 depleted seeds per policy: full trained pellets/game 89.42/81.25/132.67,
+reversals 13.15/1.20/5.28%, revisits 19.39/1.50/5.87%. Q mean rose
+20.66/68.63/408.20; this alone does not establish overestimation because true
+long-horizon returns were not measured. Depleted-board performance remained
+poor (0/1.92/0 pellets/game). Both tensor update fixtures passed. No evidence
+of return to initial full-board reversal collapse, but zero wins after 10x
+training budget and substantial score variability. Decision: retain existing
+CNN default; prioritize controlled target/reward/observation diagnostics rather
+than further scaling training duration. No architecture changes. Lesson:
+longer training improves score here but has not met the actual win-rate gate.
+
+### 2026-12-08 — Greedy-return calibration and capture counterfactuals
+
+Hypothesis: longer full-board training produces miscalibrated values around
+capture rather than simply insufficient experience; fatal actions may have
+better legal alternatives. Read-only CPU diagnostic scripts/cnn-calibrate.ts
+loaded the three seed-11 full-board checkpoints (100k/250k/1M), epsilon zero,
+classic two ghosts, 1000-step cap, matched new seeds 6000000–6000023.
+Backward recursion uses actual step rewards and gamma .997, including terminal
+reward; greedy legal action with first-index ties matches CNN act(). Each fatal
+state was forked for every legal action with exact RNG and three common sampled
+replacement RNG streams, followed by greedy continuation through four moves.
+Exact forks reproduced the chosen immediate capture in all 72 cases.
+
+All 72 episodes ended in capture, no timeouts or wins. Initial chosen Q means
+18.37/44.19/250.83 versus realized greedy returns 983.07/865.36/1316.59.
+Fatal action Q means 21.23/57.53/470.64 versus terminal reward
+-40.70/-41.27/-41.16. Terminal bias +61.92/+98.80/+511.79; bias 20+ moves
+before termination remains negative. Thus global inflation is not established;
+large conditional near-capture errors are. Immediate exact alternatives survived
+24/24/19 deaths, four-move greedy exact alternatives 2/18/8, better sampled
+four-move survival counts 2/17/7. Exact RNG branches are retrospective only;
+three sampled futures and greedy continuations do not establish optimal
+survival. Conditioning on realized deaths introduces selection bias, and
+realized greedy returns are not ground truth Q*. The six-plane CNN omits
+ghost heading, identity, timers, and previous action while the simulator
+uses these for transitions/rewards; this is a plausible but unproven cause.
+
+Artifacts: calibration-cpu.json alongside each checkpoint, with full traces,
+calibration buckets and per-action counterfactuals. Typecheck and lint passed.
+Decision: no production or training default changes. First screen gamma .99
+versus .997 at equal 250k steps, seeds 7 and 11, same other hyperparameters,
+evaluate on common full-board panels plus calibration and capture metrics.
+A shorter effective horizon (~100 versus ~333 moves) is a targeted test, not
+a proven improvement; if ineffective, investigate observation aliasing and
+terminal-transition sampling separately. Lesson: distinguish calibration
+conditional on capture from aggregate Q magnitude and score.
+
+### 2026-12-08 — Gamma screen execution preparation and GPU blocker
+
+Hypothesis unchanged: shortening the CNN discount horizon from .997 to .99
+may improve near-capture value calibration and full-board outcomes.
+Added scripts/cnn-gamma-screen.sh to launch four fresh matched 250k-step
+runs (seeds 7/11 × gamma .997/.99), 16-step training interval, batch/warmup
+16, replay 50k, LR .001, target sync 2000, epsilon .3/.9995/.05, no
+curriculum, classic two ghosts, four 50-game evaluation panels. Saves
+weights/logs and automatically runs the 24-game calibration per checkpoint.
+Output directories are preflighted to avoid overwrites.
+
+Native GPU unavailable in agent execution context: nvidia-smi cannot
+communicate with driver, /dev/nvidia0 absent, Node 22 native addon
+reports CUDA_ERROR_NO_DEVICE and isUsingGpuDevice=false. User-host terminal
+access tool also failed. No full learning run started; no default changes.
+CPU end-to-end smoke (32 steps per cell, one game per standard eval panel,
+24 calibration games per cell) completed all four cells with two updates
+each and all calibration artifacts. Shell syntax passed. Artifacts:
+bench-out/gamma-smoke-1796766335. This smoke validates plumbing only,
+not learning. Next execute on GPU-enabled user host with Node 22:
+bash scripts/cnn-gamma-screen.sh
+
+### 2026-12-09 — Matched CNN gamma screen result
+
+User-host native GPU completed all four seed 7/11 × .997/.99 cells,
+250k steps and 15625 updates each, unchanged runner configuration.
+800 standard evaluation games and 96 CPU calibration games completed.
+Mean score .997 -> .99: seed 7 1261.75 -> 2088.49, seed 11
+1270.49 -> 1630.23; pooled 1266.12 -> 1859.36 (+46.85%).
+All eight paired panel means improved; all cells zero wins in training
+and evaluation. Mean terminal conditional Q-G: 120.47/124.99 at .997
+versus 103.51/93.03 at .99 (seed 7/11). All 96 calibration games captured.
+Four-move exact alternatives 10/0 -> 12/5; sampled better alternatives
+7/1 -> 11/2. Initial Q remained materially below realized return.
+Discount-specific returns are not directly comparable at nonterminal
+states; terminal reward comparison is discount-independent. Final epsilon
+varied with episode count despite matched decay configuration. Fresh
+seed-11 .997 repeat differs from prior 250k score 1027.33, indicating
+run variability; two seeds are not sufficient for a strong generalization
+claim. Artifacts bench-out/2026-12-08-cnn-gamma.
+
+Decision: adopt .99 as experimental CNN default in shared CNN_DQN_DEFAULTS
+(score improvement on both seeds), not the production linear learner.
+No CNN promotion: zero full-board wins. Next isolate observation aliasing
+with matched baseline versus heading/timer/previous-action features or
+first quantify aliasing on saved traces; avoid another blind long run.
+
+### 2026-12-09 — Natural CNN observation alias audit
+
+Hypothesis: distinct reachable simulator states with identical six-plane CNN
+observations have different action outcomes, making the current representation
+insufficient for predicting dynamics. Added read-only scripts/cnn-alias-audit.ts.
+CPU inference of seed 7/11 gamma .99 250k checkpoints; 24 new seeds each
+(7000000–7000023), greedy policy, classic two ghosts. Group by SHA-256 of
+encoded tensor bytes, first representative and first later visit differing
+in a tracked non-step hidden field per group. Compare every legal action
+with eight shared planner-owned RNG seeds, initial reward/next observation/
+capture and four-move capture using greedy continuation. No training.
+
+Seed 7/11 visits 3575/3455, unique 2045/2062, repeated 1530/1393.
+Pairs 66/33; next-observation divergence 37/23; immediate reward 0/5;
+immediate capture 0/4; four-move capture 0/6; sampled four-move risk gap
+>=.5 in 0/3; greedy-action capture divergence 0/3. All six capture-divergent
+pairs from one game (7000011), heading and identity/position and step
+differed together. Example steps 178/188, up action 0/8 vs 8/8 four-move
+captures; step 176/190 another reversed 8/8 vs 0/8. These are sampled
+counterfactuals, not independent population estimates. Heading difference
+34/15, identity-indexed position difference 59/27 (includes hidden ghost
+positions, not exclusively identity swaps), timers 2/0, previous action 0/1.
+First-pair selection is not exhaustive, phase timer untracked, no causal
+separation of fields, no frequency estimate from clustered pairs.
+Artifacts alias-audit-cpu.json in both gamma .99 directories.
+Typecheck and lint passed. Initial run interrupted to add cache and fix
+typed output/previous-action metadata; final run completed both cells.
+
+Decision: sufficient evidence to test an opt-in expanded encoder, prioritize
+identity-conditioned ghost heading/location, with previous action and timers
+as separate ablation if needed. Use .99 matched 250k baseline and preserve
+six-plane checkpoint compatibility; no architecture/default change today.
+Lesson: identical tensors can hide consequential dynamics; quantify outcome
+ambiguity before adding channels, and distinguish clustered examples from
+population risk.
+
+### 2026-12-09 — CNN heading default and optional ghost identity
+
+Hypothesis: shared headings provide a useful motion cue while leaving the
+policy invariant to ghost identity. Per-ID observations may improve play
+further in the classic two-ghost task. The natural alias audit found
+ambiguous capture outcomes but did not isolate heading from identity.
+
+Added three selectable CNN layouts. Legacy retains the original six planes.
+Heading, the default, adds four shared one-hot direction planes so overlapping
+ghosts can show both headings. Heading-identity adds occupancy and four
+direction planes for each of IDs 0 and 1. Inactive ghosts remain masked.
+The benchmark saves the layout in checkpoint summaries, and readers use
+legacy when the metadata is absent. The gamma reproduction script explicitly
+uses legacy. The production app still uses its linear policy.
+
+CPU training/evaluation/calibration smoke passed for all layouts with two
+updates each. A copied historical seed-7 checkpoint reproduced its original
+calibration JSON byte-for-byte. Typecheck, lint, production build and all
+312 tests passed. GPU device access was unavailable in the agent context.
+Learning and throughput comparisons remain open. Parameter counts differ
+slightly by layout because of the input channels in the first convolution;
+a matched-budget study measures the complete representation change.
+
+### 2026-12-09 — Expanded CNN observations regress at 250k steps
+
+Hypothesis: explicit ghost heading improves full-board play at fixed compute,
+with identity potentially adding value. Four fresh user-host native GPU runs
+used heading and heading-identity at seeds 7 and 11. Both layouts used gamma
+.99, 250k steps, 15625 updates per cell, full-board training and shared held-out
+evaluation panels. Compare against the saved matching .99 legacy cells.
+Verified summaries, weights and all four new CPU calibration replays.
+
+All layouts had 0/400 evaluation wins. Pooled score was 1859.36 legacy,
+528.12 heading, and 668.04 heading-identity. Both expanded layouts scored below
+legacy on both training seeds. Identity increased score relative to heading
+on seed 11 and reduced it on seed 7. Calibration showed 96/96 captures in the
+expanded models and different failure modes. Seed 7 heading died after about
+67 moves with low revisits. Seed 7 heading-identity lasted about 206 moves
+with 66% revisits, and seed 11 heading had 60% reversals. A longer episode
+or better terminal value calibration can coexist with poorer pellet coverage.
+
+The legacy control is historical, and the experiment compares the complete
+encoder changes, including differing first-layer widths and initial weights.
+Episode-based epsilon schedules also yielded different final epsilon. Two
+training seeds limit generalization. Decision: retain legacy as the measured
+CNN control and keep the GUI heading baseline and identity option available
+for experiments. No promotion or longer runs for the expanded encoders on
+this evidence. Any follow-up should use fresh controls and log early learning
+and reversal rates before another long training comparison.
+
+### 2026-12-09 — CNN reward preset screen setup
+
+Hypothesis: the default reward can favor behavior that scores without
+clearing the board. The screen tests all four existing GUI presets and two
+single-change CNN candidates. Less-ghost-bonus sets the ghost combo base to
+zero to test whether ghost chasing competes with pellet coverage.
+Capture-penalty-120 changes the default −50 capture penalty to −120 to test
+whether a stronger terminal signal improves capture avoidance.
+
+The CNN bench now accepts and records training presets and evaluates each
+policy with the same default scoring. The runner uses fresh six-plane CNNs,
+gamma .99, 100k steps, 6250 updates at the specified cadence, seeds 7 and 11,
+the classic full board with two ghosts, and 200 greedy evals per checkpoint.
+Policy-dependent episode counts can change epsilon trajectories even with
+matched decay settings. Rank using wins and remaining pellets, with
+capture, timeout and reversal diagnostics. Reserve a fresh panel and
+additional training seeds for confirmation of a candidate before promotion.
+
+The six-preset CPU smoke completed all 12 cells with 16 steps and one
+update each. The staged CPU quick run completed seven jobs through
+confirmation. Its result file is bench-out/cnn-rewards-quick.umpcrb/result.json.
+The Node 22 GPU smoke was attempted and stopped on CUDA_ERROR_NO_DEVICE
+with /dev/nvidia0 absent. No GPU learning results from the new sweep exist.
+
+The staged runner screens 24 configurations, advances three candidates
+with the default into a longer stage, then gives the strongest candidate
+and the default fresh confirmation seeds. Runtime is at least 30 minutes
+in GPU smoke mode or eight hours in overnight mode when runs succeed.
+Extra matched pairs are recorded separately when fixed stages finish before
+the minimum. See README for commands and budgets.
+
+The overnight reward sweep now accepts PAC_CNN_WORKERS=2. Two independent
+child processes can share one GPU, with a barrier before every stage ranking
+and between extra matched pairs. The eight-hour minimum is preserved.
+The parallel CPU quick run completed seven jobs across all three stages
+with overlapping starts (bench-out/cnn-rewards-quick.mSvz6y).
+GPU speedup remains unverified.
+
+The host-side two-job RTX 3090 smoke passed. Both jobs reached 25k steps
+and 1,562 updates each. Combined throughput was about 875 steps/s from
+first native startup log to last summary write, versus about 641 steps/s
+in the earlier single-job progress log. The comparison is approximate.
+Use two workers for the next overnight sweep if the GPU is available.
+Long-run memory headroom and throughput remain unmeasured at this budget.
+
+### 2026-12-09 — Overnight reward sweep improves coverage without a clear
+
+The two-worker RTX 3090 sweep completed all stages and 35 additional pairs
+in 480.75 minutes. The 24-arm screen and four-arm shortlist both selected
+ghost-hunting. All 136 run summaries matched step and update budgets and
+accounted for every evaluation outcome. Total 23.8M training steps and
+22,400 evaluation games, with zero clears. Results are in
+bench-out/cnn-rewards-overnight.99Imwy.
+
+At 1M steps on held-out training seeds 37/43/53 and a fresh common game
+panel, ghost-hunting reduced mean pellets left from 161.70 to 116.37 and
+reversal rate from 10.79% to 3.84%. It beat the default on pellets for all
+three training seeds. The 100k extra pairs confirmed the direction on
+average with 24 wins, one tie, and 10 losses by mean pellets across seed
+pairs. These are coverage comparisons. All 1,200 one-million-step
+evaluation games ended in capture. The preset changed multiple reward
+terms and the result does not identify which term caused the gain.
+
+Decision: use ghost-hunting as the reference for a CNN capture diagnostic.
+Keep it as a research preset and require full-board wins before promotion.
+
+### 2026-12-09 — Interaction-aware CNN sweep
+
+Replaced one-factor-at-a-time screening for the next experiment with an
+opt-in 256-row, two-level fractional factorial. It estimates 17 main
+effects and 136 two-factor contrasts without aliasing those terms with one
+another. Higher-order aliasing remains. Both default and ghost-hunting run
+as controls. The 32k screen uses two seeds and common evaluation, then
+nominates the best observed row and a joint additive-plus-pairwise
+proposal for a fresh 500k shortlist. The top candidate faces ghost-hunting
+at 1M on fresh seeds and panels. Per-step survival and step penalty combine
+into one factor. Observation layout, curriculum and warm-up stay fixed.
+The sparsely triggered win bonus and intermediate factor levels are
+deferred. Effects can change with training budget.
+
+A synthetic fixture recovered known main and interaction effects and the
+joint optimum. The two-worker factorial-quick CPU run completed ten screen,
+four shortlist and two confirmation jobs (bench-out/cnn-rewards-factorial-quick.DW9Z0a).
+Lint and diff checks passed. The full GPU sweep has not run here because
+the agent context lacks the CUDA device.
+
+### 2026-12-09 — Focused 50k factorial screen
+
+The first factorial pass now crosses pellet reward, ghost-eating reward,
+pellet escalation, discount and learning rate. The overnight result made
+ghost-hunting the strongest coverage control and pointed to escalation as
+the strongest isolated reward change. Hold the other reward terms at
+ghost-hunting for factorial rows and include both original controls.
+Compare 32 combinations plus the controls on two seeds at 50k steps rather
+than screening 256 combinations at 32k. Retain the independent 500k
+shortlist and 1M confirmation at the original three seeds per arm.
+This spends 3.4M training steps on the screen and 15.4M total. If the
+model picks the observed winner, the observed runner-up fills the other
+shortlist slot. The fine-tuning pass can then center on the measured
+interactions and candidate rather than preselecting more factors.
+
+The design check recovered known interaction and joint optimum values
+across all 32 rows. The full GPU experiment remains pending.
+The reduced two-worker CPU flow completed all 16 jobs and wrote the
+rankings and final result (bench-out/cnn-rewards-factorial-quick.Cv5o9Z).
+Syntax, lint and diff checks passed.
+
+### 2026-12-10 — Factorial confirmation and the last move before capture
+
+The focused GPU sweep described as pending above completed in 308.19 minutes
+(`bench-out/cnn-rewards-factorial.NioQMV`). Its hypothesis was that screening
+reward interactions would identify a joint setting that improved held-out
+coverage. Factor-007 beat ghost-hunting at 50k and 500k, then left 17.21 more
+pellets at 1M on fresh seeds and panels. Seed 43 accounted for 89% of the
+regression. Neither arm cleared a board in 600 confirmation games. The
+largest pairwise contrasts at 50k involved ghost reward and gamma, and
+pellet reward and learning rate. The former changed the direction of the
+discount effect, while the latter changed the size of the learning-rate gain.
+These are screen-budget effects. The shortlist reversal is evidence against
+using this short-run ranking to promote a reward setting. The evaluation
+cannot separate the effects of training length and the new seeds.
+
+We tested whether captures were commonly triggered by earlier choices with
+no short safe continuation. We replayed the three ghost-hunting 1M checkpoints
+from each run, with five games from each original confirmation panel. The
+recorded-state simulator tested all legal first moves and searched alternatives
+to four ticks. All 120 captures had a safe immediate move and a four-tick
+continuation. All 840 earlier chosen moves in the final eight-tick windows
+also allowed a four-tick continuation. The nearest active, non-edible ghost
+was within two Manhattan tiles in every final decision. Capture locations
+clustered within checkpoints, but differed across checkpoints. Total replay
+cost was 33,985 simulator steps and 11.26 seconds. See `test_history.md` for
+the seed and location tables and `bench-out/2026-12-10-cnn-capture/replays.json`
+for the exact decisions, weights hashes and alternatives.
+
+The replay supports testing an immediate collision target before adding
+corridor features. It shows what was possible with the recorded simulator
+state. A short legal escape does not imply the CNN would follow it or
+finish the board. The transferable lesson is to check whether a legal
+alternative exists at the point of failure before spending training budget
+on a hypothesized long-horizon cause.
+
+### 2026-12-10 — One-step collision examples fail the matched screen
+
+The replay finding led to a testable hypothesis. Adding terminal examples for
+unchosen legal moves that collide immediately should improve wins or lower
+pellets left by at least five on average, with gains on at least two of three
+fresh training seeds and no net loss of wins. The benchmark-only candidate
+probed exact-state forks within two Manhattan tiles of an out-of-box ghost.
+Both arms were trained from scratch for 25,000 live steps using the ghost-hunting
+reward and legacy observation. Both learned at the same cadence, with 1,531
+updates per seed. Only the candidate used probe outcomes, and evaluation
+used the same greedy policy in both arms.
+
+Native CPU training worked with the installed TensorFlow.js GPU package after
+verifying that it used CPU kernels. CUDA was unavailable. The native preflight
+produced 35 additional capture transitions in 2,048 live steps. The first
+screen launch was stopped after discovering an initial-epsilon mismatch with
+the reference runner. The corrected launch matched epsilon .3 in both arms.
+No results from the interrupted launch were analyzed. The run plan, launcher,
+backend settings and code hashes are under `bench-out/2026-12-10-cnn-capture`.
+Typecheck, changed-script lint, the production build and all 313 tests passed.
+
+Observed: the screen finished in 193 seconds. Across 180 games per arm, both
+had zero clears and 180 captures. Control and candidate left 226.93 and 234.04
+pellets, respectively. The candidate improved one seed and regressed on two
+despite receiving 3,522 additional examples from 6,597 simulator probes.
+Mean episode length fell from 97.79 to 95.66 ticks. See `test_history.md`
+for per-seed results, simulator steps and timing.
+
+Interpretation and decision: the extra terminal samples did not improve
+coverage or survival at this budget. The replay diagnosis still shows that
+the immediate move was avoidable. It does not show that the six-plane
+encoder makes the safe move distinguishable, or that ordinary replay will
+give the added labels enough influence. Stop this candidate at the screen
+and leave defaults unchanged. An actionable local failure can justify a
+targeted test without guaranteeing that the learner can represent the fix.
+
+### 2026-12-12 — Natural-endgame CNN experiment prepared
+
+The December reward runs ranked policies on pellet coverage at a single
+training checkpoint. Both factorial finalists went 0/600, and the strongest
+overnight ghost-hunting game still had 57 pellets left. Those measurements
+say little about whether the CNN can finish a board after reaching the final
+pellets. The earlier 90% curriculum used artificially thinned boards from
+spawn and measured full-board transfer only. Its regression does not measure
+finishing skill on natural states.
+
+Hypothesis: a 20% chance of starting a training episode at a real late-game
+position will raise held-out 10-pellet clear rate by at least five percentage
+points over the trailing five checkpoints, with a gain on at least two of
+three seeds and no pooled full-board win-rate regression. The candidate uses
+a separate RNG for selecting starts, split equally between states with 30 and
+10 pellets left. The other episodes start from the full board. The matched
+control uses full-board starts throughout. Both train the same six-plane
+ghost-hunting CNN from scratch with the same live-step and update budget.
+Teacher moves reconstruct the starting state and are excluded from replay.
+Reward settings, exploration schedule and greedy evaluation match across arms.
+
+The frozen lookahead player generates the first live 30- or 10-pellet state
+in each accepted seed. The benchmark reconstructs each position from its
+seed and legal action prefix, preserving ghost state, elapsed time, power
+timers and pellet layout. Separate nonoverlapping seed ranges supply the
+training and evaluation cases. The screen has 40 cases in each of its four
+groups. Its teacher finished 38/40 of the held-out 10-pellet panel and
+34/40 of the 30-pellet panel. These are teacher-reachable positions, so report
+full-board reach at 30 and 10 and full-board clears independently. The
+fixture generation checks produced both banks before CNN training.
+
+Screen seeds 89/97/139 each get 250k steps per arm, evaluated every 25k on
+the same within-stage panels. Fresh full-board panels start at 55M and 56M,
+with 30 games each. Every checkpoint writes per-game scores, outcomes and
+remaining pellets. The report averages across games, then rolls the metrics
+over trailing five checkpoints. Repeated panels control matchup difficulty
+and are not independent new draws. The primary comparison uses the final
+five checkpoints. Remaining pellets and clear rate from 30 are secondary.
+Both arms report training, fixture generation, prefix replay and evaluation
+costs separately.
+
+Only a passing screen advances to 500k steps on seeds 149/151/157, with
+50k-step evaluations and disjoint fixture and full-board panels. Keep
+defaults until the endgame effect holds and full-board clear rate improves
+in aggregate and on at least two confirmation seeds. The long runs are
+prepared and have not been launched.
+
+Run from the repo root with Node 22 and the native GPU backend available:
+
+```sh
+nvm use 22 && node scripts/cnn-endgame-experiment.mjs screen bench-out/cnn-endgame-screen
+```
+
+If the screen report has `passesEndgameGate: true`, run confirmation:
+
+```sh
+node scripts/cnn-endgame-experiment.mjs confirm bench-out/cnn-endgame-confirm bench-out/cnn-endgame-screen
+```
+
+On the RTX 3090 with two concurrent jobs, allow approximately 35–45 minutes
+for the screen and 65–80 minutes for confirmation.
+
+The runner saves the exact jobs, environment, source hashes and seeds in
+`plan.json`; it saves checkpoint and rolling results in `report.json` and
+per-arm logs and weights in each cell. The native CPU smoke completed both
+320-step arms in 20.55 seconds, each with 10 checkpoints and six rolling
+windows. All 313 tests, typecheck and changed-script lint passed. Smoke output
+is in `bench-out/2026-12-12-cnn-endgame-ready` and full fixture checks are in
+`bench-out/2026-12-12-cnn-endgame-fixture-check`. These output directories
+are gitignored. The smoke establishes runner and metric behavior only.
+A paired control smoke with periodic evaluations disabled produced byte-identical
+final weights and full-board CSV. The checkpoint instrumentation preserved the
+training trajectory for that seed.
+
+### 2026-12-12 — Endgame launcher fails fast on unsupported Node
+
+The first GPU launch used Node 24.16.0. The control log confirmed the native
+TensorFlow.js adapter rejected that runtime before training. Fixture generation
+had already run, leaving an output directory without a report. The subsequent
+confirmation therefore stopped when it tried to open the missing report.
+
+The launcher now checks the Node version before creating output for a native
+job. It also explains how to proceed when a screen report is missing, the
+screen failed its gate, or the output path already exists. The failed run's
+files were preserved. Validation reproduced the Node 24 rejection, missing
+report and existing-directory cases. Stop early on prerequisites that can be
+checked before building a fixture bank.
+
+### Natural-endgame GPU screen misses the confirmation gate
+
+The Node 22 run completed in 40m 53s. The late-start arm recorded
+10-pellet clears on all three training seeds, but its trailing-five
+clear-rate gain was 3.17 points against a five-point requirement. Seed 97
+accounted for 16 of the 19 clears and declined from 7/40 at the 150k
+checkpoint to 1/40 at 250k. Both arms failed to reach 30 pellets from
+full boards across all ten checkpoints. See the seed table in
+`test_history.md` and `bench-out/cnn-endgame-screen-node22/report.json`.
+
+The observed result suggests that adding endgame experience helps the CNN
+finish some reachable positions, but leaves both finishing and natural
+endgame access weak. Twenty percent of episode starts used 37% of actual
+training steps, so the treatment already supplied substantial late-game
+experience at this budget. Keep the gate and defaults. The distinct
+failure modes are now measurable, and the rolling average avoids promoting
+a single checkpoint such as the 150k seed-97 peak.
+
+### CNN endgame test with successful teacher finishes
+
+The natural-endgame screen improved held-out finishing on all three seeds,
+but only 14 of 1,709 training episodes that started in the endgame cleared
+the board. The next test asks whether the CNN needs more successful
+finishing experience. Hypothesis: adding successful teacher finishes raises
+held-out 10-pellet clears by at least five percentage points on the trailing
+five checkpoints, improves at least two of three seeds, and preserves the
+pooled full-board clear rate. Falling short of that gate stops the screen.
+
+Both arms use the previous 20% natural late-start curriculum, with equal
+sampling of 10- and 30-pellet groups. The control plays every start on its
+own. In the teacher arm, half of eligible late starts follow a verified
+successful continuation. The learner receives ordinary simulator transitions
+through replay. Teacher actions count toward the same training budget.
+Only training fixtures carry continuations. Neither arm uses the teacher
+during evaluation. The curriculum dosage is matched by start probability.
+Track the realized number of late-start steps, demonstration steps and
+teacher clears because the lengths of those episodes can differ.
+
+The screen uses fresh seeds 163/167/173, 250k steps per arm, checkpoints
+every 25k, fixture bank starting at 61M, and fresh full-board panels at
+63M/64M. Use the same trailing-five aggregation and outcome accounting
+as before. The fixture preflight generated 33 successful continuations
+for 30-pellet training states and 40 for 10-pellet training states.
+The teacher cleared 32/40 and 39/40 of the separate evaluation starts.
+The full screen is prepared. Estimated duration is 40–50 minutes on the
+RTX 3090 with two concurrent jobs. The runner writes its plan and source
+fingerprints before training.
+
+```sh
+nvm use 22 && node scripts/cnn-endgame-experiment.mjs demo-screen bench-out/cnn-endgame-demo-screen
+```
+
+The native CPU smoke completed in 18.57 seconds with ten checkpoints per
+arm. The teacher arm replayed six successful finishes over 434 steps.
+The control played all of its episodes itself. Typecheck, changed-script
+lint, diff checks and all 313 tests passed. The full fixture and smoke
+artifacts are in `bench-out/cnn-endgame-demo-fixtures` and
+`bench-out/cnn-endgame-demo-smoke-validated` (gitignored).
+
+### Teacher-finish screen passes and overnight confirmation is ready
+
+The completed demonstration screen cleared 17/600 control and 116/600
+teacher-trained 10-pellet evaluations in the trailing-five window, a
+16.5-point gain. All three seed pairs improved. The 30-pellet panel moved
+from 0/600 to 12/600. Neither arm reached 30 pellets from a full board.
+The screen took 38m 50s. The results show better finishing on the panel
+with the teacher absent and leave full-board transfer unproven.
+
+The overnight confirmation keeps the training intervention fixed and uses
+six independent training seed pairs (179/181/191/193/197/199), 1M live
+steps per arm/seed, and 20 checkpoints at 50k intervals. The fixture
+bank begins at 65M and the new full-board panels at 67M and 68M use 50
+games each. Compare the trailing-five window at 500k descriptively
+and use the trailing five checkpoints at 1M for the gate. Require a
+five-point mean 10-pellet gain, gains on at least four seeds and no
+pooled full-board clear-rate regression. Promotion additionally requires
+a net full-board clear-rate gain and gains on at least four seeds.
+This tests persistence as well as replication. A gain only at 500k
+will not pass the planned 1M gate.
+
+The confirmation launcher accepted the actual passing teacher screen,
+rejected the incompatible earlier screen, and preserved occupied output
+paths. The independent full-size fixture bank was generated for preflight.
+The GPU confirmation itself is ready. Based on the screen's training and
+evaluation timings, allow approximately 4.5–5.5 hours on the RTX 3090.
+
+```sh
+nvm use 22 && node scripts/cnn-endgame-experiment.mjs demo-confirm bench-out/cnn-endgame-demo-confirm-overnight bench-out/cnn-endgame-demo-screen
+```
+
+### 2026-12-13 — CNN transfer diagnosis preregistered
+
+The demonstration overnight report passed the endgame gate and failed the
+promotion gate. Test whether the 1M checkpoints lose the finishing gain as
+the handoff moves earlier. The no-training test uses the first 40 distinct
+teacher-cleared games at seeds starting at 69M. Both arms take over the
+same exact states at 150, 100, 60, 30 and 10 pellets. Measure eventual
+clears, arrival at the next threshold, pellets left and simulator steps.
+Compare the 12 final checkpoints by paired training seed. Conditioning on
+teacher-cleared games makes this a solvable-position diagnostic. It does
+not estimate full-board win rate. Estimated time is 2–5 minutes on WASM.
+
+Before seeing the result, use the following decision rule. If the learner
+converts 30-pellet states but rarely gets from 60 to 30, test one extra
+60-pellet teacher handoff group at the same total late-start probability.
+If conversion is already weak at 30, target that transition before
+expanding the curriculum. Do not claim transfer from this diagnostic.
+
+### 2026-12-13 — Endgame gain confirmed; 30-to-10 practice prepared
+
+The overnight run took 5h 5m 28s. The 10-pellet clear-rate gap grew from
++6.92 points at 500k to +8.92 at 1M. Five of six seed pairs improved in
+the final trailing window. The 30-pellet clear rate rose from zero to
+3.42%. Full-board mean pellets at 1M improved from 169.88 to 156.73,
+while no game reached 30 pellets in 12,000 full-board evaluations per
+arm across all checkpoints. The endgame gate passed and the promotion
+gate failed. Preserve defaults and the distinction between coverage
+and full-board conversion.
+
+The frozen-checkpoint handoff ran in 55.53 seconds. It used the same 40
+teacher-solvable held-out games per checkpoint. The teacher-trained
+checkpoints won 31/240 from 10, 6/240 from 30 and zero from 60, 100 or
+150. From 30, they reached 10 only 67/240 times versus 74/240 for
+controls. From 60, they reached 30 in 10/240 cases versus 9/240.
+The teacher-finish intervention leaves the route to the last 10
+pellets weak on these handoffs. Raw outcomes are in
+`bench-out/cnn-endgame-demo-confirm-overnight/handoff.json`. The
+diagnostic used 255,518 CNN evaluation steps, 32,204 live teacher steps
+and 2,395 lookahead branch steps.
+
+The next matched screen tests giving the CNN successful 30-to-10 routes
+and then handing it control at 10. Both arms keep the 20% late-start
+mix and existing full teacher finishes on half of eligible starts.
+On eligible 30-pellet episodes that would otherwise be self-play, the
+candidate follows the teacher only until the board reaches 10 pellets.
+All actions consume the matched budget and enter ordinary replay.
+No evaluation uses the teacher. The fresh seeds are 211/223/227, with
+500k steps per arm, evaluations every 50k, a fixture bank at 71M and
+full-board panels at 73M and 74M. The prespecified claim is at least a
+five-point improvement in reaching 10 from 30 over the last five
+checkpoints, with gains on at least two seeds and no pooled decline
+in 30-pellet, 10-pellet or full-board clears. Estimated GPU runtime
+is 70–85 minutes.
+
+```sh
+nvm use 22 && node scripts/cnn-endgame-experiment.mjs bridge-screen bench-out/cnn-endgame-bridge-screen
+```
+
+The CPU smoke completed in 15.08 seconds. The candidate replayed two
+30-to-10 routes (98 steps) and handed both to the learner. The control
+had no route handoffs. The full fixture preflight found 34 eligible
+30-to-10 routes in its 40 training positions and verified that the
+evaluation groups carry no teacher routes.
+
+### 2026-12-13 — Full-board capture diagnostic preregistered
+
+The 30-to-10 screen missed its gate. Before spending another training
+budget, test whether immediate captures are the limiting issue when the
+confirmed teacher-finish CNN plays from spawn. Replay 40 fresh full-board
+seeds starting at 75M with each of the six saved 1M teacher-arm checkpoints.
+Compare greedy play to the same model with an exact-state one-tick oracle.
+Only replace a move when it would capture and another legal move survives.
+Select the best surviving move under the unchanged CNN. Count actual moves,
+probe steps, captures, timeouts, wins, and reach at 100, 60, 30 and 10.
+This uses simulator RNG state and is a causal diagnostic of these
+interventions. It does not measure the performance of a deployable predictor.
+
+If the oracle produces board clears or makes reaching 30 common across
+seeds, prioritize learning collision avoidance on states the CNN visits
+from spawn. If it mainly turns captures into timeouts and 30-pellet reach
+stays rare, target full-board routing. Estimated runtime is 2–5 minutes
+on WASM. The test uses no retraining.
+
+### 30-to-10 screen fails; full-board demonstrations prepared
+
+The 500k screen finished in 1h 17m 59s. The candidate completed 640
+training handoffs, but unassisted 30-to-10 reach fell from 33.00% to
+20.83% and clears from 30 fell from 8/600 to 1/600 in the final trailing
+window. The 10-pellet clear rate rose only from 14.33% to 14.83%.
+All three seeds regressed on reach. Full-board mean pellets left
+rose from 168.30 to 199.61 with zero clears or 30-pellet reaches in
+2,400 evaluations per arm across the run. Retire this variant and keep
+the confirmed endgame curriculum as the experimental baseline.
+
+The paired one-tick oracle took 39.38 seconds. In 240 games per arm,
+it moved mean pellets left from 151.07 to 80.73 and increased reach
+at 60 from 3 to 78 games. It still reached 30 only four times and
+cleared no boards. The 9,274 interventions were needed just to test
+the frozen policies, so the result does not support deploying the
+oracle or expecting a collision predictor to replace full-board
+training. Immediate collision avoidance helps coverage. Surviving
+longer still leaves substantial routing and finishing work.
+
+The next screen adds complete, successful teacher demonstrations to
+5% of full-board starts. Both arms retain the 20% natural late-start
+curriculum and the same partial use of successful late-game teacher
+finishes. Every demonstration action counts against the training budget
+and enters normal replay. Evaluation uses the greedy CNN without teacher
+actions. Hold the reward, observation, update cadence and checkpoint
+schedule fixed. The change tests whether successful behavior from spawn
+supplies useful transitions where the current learner rarely visits.
+
+Use fresh training seeds 229/233/239, 500k steps per arm, evaluations
+every 50k, and fresh fixture and full-board seed ranges beginning at
+77M and 79M/80M. The falsifiable claim is a five-point absolute gain in
+full-board reach at 60 pellets over the final five checkpoints, with
+improvements on at least two seeds and no pooled loss of clears from
+full boards, 30-pellet states or 10-pellet states. Track reach at 30
+and full-board wins separately. Do not promote from coverage alone.
+The GPU screen should take roughly 70–85 minutes.
+
+```sh
+nvm use 22 && node scripts/cnn-endgame-experiment.mjs full-demo-screen bench-out/cnn-endgame-full-demo-screen
+```
+
+The first smoke caught an episode-counter error. After correction,
+the native CPU smoke completed in 18.80 seconds, produced ten
+checkpoints per arm, and replayed three complete games in 1,423
+teacher moves. The full-size fixture preflight found 37 successful
+full-game trajectories in the training bank. Typecheck, changed-script
+lint, diff checks, and all 313 existing tests passed.
+
+### Full-board demonstration screen interrupted by GPU allocation failure
+
+The seed-229 pair completed all ten checkpoints and 31,219 updates
+per arm. Both seed-233 processes failed during TensorFlow's startup
+matrix multiply with `CUBLAS_STATUS_ALLOC_FAILED`, before training.
+The logs show GPU memory pressure, including allocation failures in
+the first pair. Seed 239 did not start. There is no pooled report.
+
+Seed 229's last five checkpoints gave 0/400 full-board reaches at
+60 and 0/400 full-board clears in each arm. Control and treatment
+left 168.91 and 203.32 pellets on average. Clears starting at 10
+fell from 39/200 to 24/200. Clears starting at 30 rose from 0/200
+to 4/200. This is a partial result from one seed. Do not run
+confirmation or change defaults based on it.
+
+The launcher now supports resuming completed cells under the same
+recorded arguments, backend, Node and training-code fingerprints.
+The original plan and fixtures are reused. Incomplete logs are
+archived and the corresponding jobs restart from their original
+seeds. Resume defaults to one worker to reduce GPU memory pressure.
+Expect 65–105 minutes for the four remaining jobs on the RTX 3090,
+depending on contention. Resume with:
+
+```sh
+nvm use 22 && PAC_CNN_WORKERS=1 node scripts/cnn-endgame-experiment.mjs full-demo-screen bench-out/cnn-endgame-full-demo-screen --resume
+```
+
+A native CPU interruption smoke preserved the byte-identical finished
+checkpoint, archived the interrupted cell, reran only that cell, and
+wrote the completed report. The actual GPU run's training-code hashes
+matched the saved plan. GPU execution remains on the RTX 3090 host.
+
+### 2026-12-14 — Full-board replay fails; direct teacher supervision prepared
+
+The resumed screen finished all seeds. Full-board reach at 60 and full-board
+clears stayed at zero across 2,400 games per arm. The final trailing-five
+10-pellet clear rate dropped from 27.00% to 12.33% and regressed on all three
+seeds. The 30-pellet gain visible in the first five checkpoints reversed by
+500k, with 9/600 treatment clears against 25/600 control. The resumed jobs
+took 1h 25m 30s. No confirmation and no default changes. Replay included
+505 successful full games, but matching live steps also gave the treatment
+fewer late-start transitions. The study cannot separate objective choice
+from the change in experience mix.
+
+The next capability screen trains the same six-plane CNN directly on
+successful teacher moves using legal-action-masked cross-entropy. The
+falsifiable target is at least one unassisted full-board clear in the final
+five checkpoints on at least two of three seeds. Track whether clears from
+30 and 10 each stay within five points of the frozen DQN reference. Report
+the frozen teacher and the six frozen DQN policies on the same applicable
+held-out game panels. This compares capabilities with different training
+budgets. Held-out agreement with teacher moves helps show whether the CNN
+can reproduce teacher choices on teacher-visited states. Full-board play
+tests whether that skill survives after the CNN starts making its own moves.
+
+Collect 64 teacher-cleared games starting at seed range 81M and train
+seeds 241/251/257 for 2,400 batch-32 updates each. Use eight checkpoints,
+one every 300 updates, with 40 full-board games from 83M and 20 held-out
+endgame cases per panel from 85M. The experiment uses one GPU process.
+Estimate 10–20 minutes on the RTX 3090.
+
+```sh
+nvm use 22 && node ./node_modules/vite-node/dist/cli.mjs scripts/cnn-teacher-clone.ts -- screen bench-out/cnn-teacher-clone-screen bench-out/cnn-endgame-demo-confirm-overnight
+```
+
+The native CPU smoke collected 649 supervised examples and 43 held-out
+teacher decisions, completed eight updates and wrote all eight checkpoints.
+Typecheck, lint and 313 existing tests passed. GPU screening is pending.
+
+### Direct teacher supervision reproduces moves but fails closed-loop play
+
+The GPU screen ran in 5m 44s. The six-plane CNN reached 91.8–93.3%
+agreement on 463 held-out teacher-visited decisions. Yet every one of
+its 960 full-board evaluations ended in capture, and none reached
+60 pellets. The same-panel teacher cleared 17/40. The clone's final
+rolling clear rates from 30 and 10 were 0% and 5%, below the frozen
+DQN reference's 2.5% and 13.33%. The capability and retention gates
+both failed. Keep the validated teacher-finish curriculum as the
+endgame baseline and make no default changes.
+
+Teacher-state agreement was insufficient to predict game outcomes.
+This is consistent with compounded errors on states visited by the
+clone. It does not establish whether those states remain recoverable
+or which decisions caused the divergence. If the CNN track resumes,
+first compare the clone and teacher from exact states at and after
+their first disagreement and at capture. Test whether the teacher
+can recover before spending another training budget on learner-state
+labels. See `test_history.md` and `bench-out/cnn-teacher-clone-screen`.
+
+### Recovery from the supervised clone's own states
+
+Before replaying, fix the question and panel. On 40 fresh full-board
+seeds starting at 87M, use each of the three final supervised CNNs.
+Compare teacher and clone from the same simulator state just after
+the first move where their choices differ, four moves before the
+clone's capture, and on the final decision. Omit any nonexistent
+or terminal handoffs. The teacher's per-game RNG is advanced by
+querying it on the actual clone prefix, while the simulation follows
+the clone's moves. Fork the simulator at each handoff and verify
+the clone continuation matches the original outcome. The teacher
+also plays from spawn on every game seed. Count teacher clears on
+all handoffs and on the subset the teacher cleared from spawn.
+The hypothesis is that teacher recovery is possible on a material
+fraction of early disagreement states and falls closer to capture.
+This is a frozen diagnostic, with no training.
+
+The recovery check cleared 26/66 games after a nonfatal first
+disagreement, 49/120 with four moves remaining before the clone
+capture, and 50/120 from the final pre-capture decision. The original
+clones and every matched replay lost. The expected drop in teacher
+recovery near capture did not appear in the aggregate. The early
+handoff excludes 54 immediately fatal first disagreements, so rates
+between handoff times use different case mixes. All teacher branches
+survived beyond the respective clone's capture tick. The teacher
+cleared 21/40 from spawn and 37/63 of the final-decision cases on
+seed/checkpoint pairs where it cleared from spawn.
+
+The clone often entered states the teacher could still solve. That
+supports collecting teacher labels on clone-visited states while
+the decision is still actionable. It does not show that the CNN
+can learn those corrections or that a policy trained on them will
+clear full boards. The WASM replay completed in 5.13 seconds, and
+script typecheck, lint and diff checks passed. No training or
+default changes were made.
+
+### Learner-visited teacher corrections prepared
+
+The teacher rescued 50/120 final decisions after taking over live
+simulator states that the supervised clone had visited. Test whether
+the clone can learn these corrections instead of supplying more
+teacher-only routes. Start both arms from byte-identical final
+checkpoints on seeds 241/251/257. Both use legal-action-masked
+cross-entropy, 2,400 batch-32 updates and a checkpoint every 300
+updates. Control continues training on the original 64 successful
+teacher games only.
+
+At the start of each round, the candidate plays 32 fresh seeded games
+under its current greedy policy. The teacher labels disagreements on
+those actual states, without selecting the rollout action. A simulator
+fork verifies that the proposed teacher move avoids immediate capture.
+A candidate batch uses 16 teacher-state labels, eight corrections
+from the final four moves of captures, and eight other corrections
+sampled every fourth move. Empty buckets fall back to teacher-state
+labels. The control and candidate use the same teacher-label RNG
+stream. Correction rollouts are isolated in seed range 95M and are
+never used for evaluation. The runner records rollout and probe steps,
+label counts, and which samples actually filled the batches.
+
+Evaluate every checkpoint unassisted on 40 full-board seeds at 91M
+and on held-out natural 30- and 10-pellet starts from 93M. Use the last
+five checkpoints per seed in the comparison. The hypothesis is a net
+gain in full-board clears with gains on at least two of three pairs.
+For either endgame panel, a pooled decline versus continued imitation,
+the starting clones or the frozen endgame DQN fails the screen. Report
+reach at 60 and 30 as diagnostics. Estimated elapsed time is 10–20
+minutes on the RTX 3090 with one GPU process.
+
+```sh
+nvm use 22 && node ./node_modules/vite-node/dist/cli.mjs scripts/cnn-teacher-clone.ts -- correction-screen bench-out/cnn-teacher-correction-screen bench-out/cnn-endgame-demo-confirm-overnight bench-out/cnn-teacher-clone-screen
+```
+
+The native CPU smoke took 9.67 seconds. Both arms took eight updates,
+using 256 labels each. The candidate used 64 near-capture, 64 strided
+corrections, and 128 teacher-state labels. The control used 256
+teacher-state labels. The report included the matched control,
+starting clone and frozen DQN guardrails. Script typecheck, lint,
+diff checks and 313 existing tests passed. The full GPU screen has
+yet to run.
+
+### Learner-state corrections improve 10-pellet clears but fail the screen
+
+The direct correction screen completed in 10m 44s and failed both gates.
+Neither arm cleared or reached 60 pellets from spawn across 960
+evaluations per arm. Corrections increased survival from 24.95 to
+33.39 ticks and increased mean pellets left from 269.32 to 273.20
+over the final window. Clears from 10 improved from 9% to 12% against
+continued imitation and exceeded both frozen references. Clears from
+30 improved from 1/300 to 2/300 against the weak matched control, but
+stayed below starting clones (1.67%) and frozen DQN (3.33%). Preserve
+defaults. See `test_history.md` for counts, simulator steps and artifacts.
+
+The teacher recovery result showed that the teacher could finish from
+states the clone encountered. Training on a single verified safe action
+at those states did not reproduce that recovery. The run tested one
+supervised objective and mixture. It provides no evidence that adding
+more updates to the same objective would close the gap.
+
+### Successful teacher recovery sequences prepared
+
+The near-capture action screen failed to transfer recovery to full-board
+play. This screen asks whether actions after the first correction help.
+Start from the same three original clone checkpoints (241/251/257).
+Both arms take 2,400 masked cross-entropy updates in batches of 32, with
+a checkpoint every 300 updates. They refresh learner-visited states on
+32 full-board rollouts per round and play those rollouts without the
+teacher.
+
+On a captured rollout, when the teacher disagreed with the final clone
+move and its alternative survived, fork from that exact decision and
+continue the teacher up to a clear, capture or timeout. The first
+teacher action is already simulated and its planner RNG has been advanced
+by queries along the same clone path. Keep supervision from the recovery
+branch only if it clears. Each batch has 16 teacher-played labels and
+eight safe near-capture labels in both arms. The remaining eight slots
+are the first actions of successful recoveries in the control and
+subsampled follow-up actions (every fourth move) in the candidate.
+If the successful recovery bucket is empty, use strided learner-state
+labels, then teacher-played labels. The runner counts attempted and
+successful recoveries, live and forked simulator steps, and every batch
+label source.
+
+Use fresh full-board seeds beginning at 97M, held-out natural endgame
+starts from 99M, and a separate collection range beginning at 101M.
+Compare the last five checkpoints. Passing requires a pooled full-board
+clear gain over the first-action control and gains on at least two
+seed pairs. Neither the 30-pellet nor the 10-pellet pooled clear rate
+may fall below control, starting clones or frozen DQN. The hypothesis
+is that the recovery continuation improves full-board clears while
+retaining endgame skill. Estimated GPU runtime is 15–25 minutes on
+the RTX 3090 with one process.
+
+```sh
+nvm use 22 && node ./node_modules/vite-node/dist/cli.mjs scripts/cnn-teacher-clone.ts -- recovery-screen bench-out/cnn-teacher-recovery-sequence-screen bench-out/cnn-endgame-demo-confirm-overnight bench-out/cnn-teacher-clone-screen
+```
+
+The native CPU smoke finished in 10.61 seconds. Both arms completed
+eight updates. The control used 32 successful recovery first-move
+labels and the treatment used 48 follow-up labels. The remaining
+recovery slots used the planned fallback. Both retained 64 direct
+near-capture and 128 teacher-state labels. Script typecheck, lint,
+diff checks and all 313 existing tests passed. GPU screen pending.
+
+### 2026-12-15 — Recovery sequences improve endgame clears
+
+The screen took 55m 44s, above the 15–25 minute estimate. Recovery
+continuations passed endgame retention. Clears from 30 rose from 1.00%
+to 7.67%, and clears from 10 rose from 5.00% to 15.67% against the
+first-action control. Both panels improved on all three training seeds.
+The candidate also beat the starting clones and the frozen DQN on
+those same panels. Full-board coverage improved from 267.48 to 249.55
+pellets left, but every full-board game still ended in capture.
+Neither arm reached 60 pellets in 960 games, so the full-board gate
+and combined screen gate failed. Keep defaults. The next estimate
+for this workload should use the measured runtime.
+
+The result supports teacher follow-up moves over first actions alone
+for finishing on held-out endgame starts. The experiment does not
+establish that those sequences are enough to connect the opening to
+the endgame. Preserve endgame clears and full-board arrival as
+separate outcomes. Counts, per-seed results, and artifact locations
+are recorded in `test_history.md`.
+
+## 2026-12-15 — Frozen CNN teacher takeover length
+
+The recovery-sequence screen preserved late-board gains and still
+cleared zero full boards. Test whether intervening for 16 moves at an
+imminent capture yields more full-board clears than immediately handing
+control back after one move. Unassisted CNN and teacher-through-finish
+runs bracket the comparison. Each arm uses the same final recovery-sequence
+weights and full-board seeds. The trigger uses a simulator fork, and the
+short takeovers can repeat when the CNN next proposes a fatal move.
+
+The four-game pilot per training seed finished in 2.90 seconds of
+reported wall time on WASM. All three intervention arms matched the first
+handoff tick against the unassisted capture tick on all 12 boards.
+Unassisted CNN, one-move, 16-move, and teacher-through-finish cleared
+0, 0, 1, and 3 boards respectively. A bounded rescue can clear a board,
+but the single observed win is insufficient for a training decision.
+Run the scripted comparison on 40 new boards per checkpoint and look
+for a clear gain over one-move interventions on at least two seeds.
+If continued teacher control clears boards and the short bursts fail,
+test an earlier handoff or longer recovery before choosing new labels.
+Any later training candidate must retain rolling clears from both 10
+and 30 pellets. This diagnostic changes no weights or defaults.
+
+## 2026-12-15 — Distinguish exploratory deaths, greedy clears and CNN failure
+
+**Question.** Does the reported plateau represent a learner that cannot
+finish? Compare the current linear control with recent CNNs under identical
+full-board rules. Count clears, captures and timeouts. Training deaths and
+score alone cannot establish the quality of a greedy policy.
+
+**Audit and corrections.** The GUI evaluation seed only controlled ties.
+Games always started from 1000, inside the training seed range. Evaluation
+now starts at the requested base (default 1M) and both production paths
+reset ties per game with seed XOR 0xE0A1. Historical numbers use different
+tie streams. The bench now recognizes a capture on tick 1,000. A separate
+audit of the PRNG showed that the seed-7 accumulator lost a low bit at
+draw 4,917,760. Wrapping to 32 bits per draw retains the intended sequence.
+This threshold is too late to explain the opening plateau. The app shows
+captures and timeouts separately, clears stale evaluation results when
+settings change and reports the previous watch result after board reset.
+
+**Evidence and decision.** With 250k steps the linear control won only
+16 of 3,538 exploratory games and cleared 362 of 1,000 held-out games.
+The recovery CNNs lost 120/120 from spawn. The two paths have different
+failure modes. Keep greedy full-board evaluation primary and retain the
+CNN as research. See `bench-out/route-study/final/seed7-control/`,
+`bench-out/route-study/recovery.json`, and the PRNG, bench metrics and
+training controller regression tests.
+
+## 2026-12-15 — Predict interception from the maze before ranking actions
+
+**Hypothesis.** The linear learner compares local ghost offsets and the first
+step toward a pellet. It cannot distinguish two otherwise similar exits
+when one leads into an interception farther along a corridor. Filtering
+actions by available escape distance should reduce captures and increase
+full-board wins. The same filter must be used for exploration, TD bootstrap,
+greedy evaluation and current-agent watch.
+
+**Experiment.** Use cached BFS arrival distances from active threats,
+excluding the immediate reverse when appropriate. Trace player paths
+without reversing in open corridors. Stop at a power pellet, the last
+pellet, the depth cap or a possible interception. Keep all first moves
+tied for the greatest depth. No live random stream or future state is read.
+The distance model approximates ghost movement and ignores future releases
+and later power expiry. Physical moves, captures, reward and time cap stay
+unchanged. Default settings and per-depth results are in `test_history.md`.
+
+**Failures and decision.** A ten-step filter initially won 0/100. Disallowing
+turnarounds at dead ends blocked necessary visits to (3,23) and (24,23).
+Allowing returns there raised clears to 91/100. Using 20 moves throughout
+had zero captures but 89 timeouts in 300 games. At 18 during chase and six
+during scatter the development run cleared 300/300. The first five-seed
+comparison improved from 783 to 1,979 clears in 2,000 paired outcomes,
+but the unbounded seed-7 2,000-episode smoke then failed at 0/200 twice.
+Artifacts are under `bench-out/route-study/` in `phase-*.json`, `confirm/`
+and `smoke/`. A filter that improves survival can exclude required routes.
+A short training success also says little about later checkpoints.
+
+## 2026-12-15 — Bound the TD update and test the policy with each component removed
+
+**Hypothesis.** Large prediction errors late in long games can reverse the
+learned preference for pellets. The failed checkpoint's pellet-direction
+weight was −38.15 despite a recent training score over 9,000. Bound the TD
+residual at ±100 before multiplying by α and features. At α=.02 this caps
+the change in the pellet-direction weight at two per update. Test whether
+the collapse recurs at regular checkpoints, with the same rewards and
+discount. This is a stability test, not a causal attribution to one step.
+
+**Evidence.** The three α=.02 seeds scored at least 37/40 at all ten
+checkpoints through 2,500 episodes. Lower α did not improve the screen.
+At 2,000 episodes the deterministic seed-7 smoke scored 198/200. A fresh
+seed stayed at 48–49/50 through 5,000 episodes. At 250k steps the bounded
+variant gave up 13 clears versus the unbounded guard across five training
+seeds, mostly timeouts on seed 71. Adopt the bounded update for stability.
+Raise the smoke floor to 180/200 at both 1,000 and 2,000 episodes plus
+80% worst final panel. See `bench-out/route-study/stability/` and
+`bench-out/route-study/final/{smoke,long}`.
+
+**Attribution.** The shipped seed-7 policy cleared 995/1,000 on a fresh
+panel. Applying the filter only at inference to the original learner
+already cleared 989. Removing it from the shipped policy gave zero clears.
+On 200 other games across five training seeds the two filtered strategies
+were essentially tied (990 vs 989 per 1,000). Weights initialized
+to zero with random ties and the filter scored 0/200. The filter accounts
+for most of the gain, while learned pellet routing still matters. The
+frozen CNN with this filter had 116 timeouts and four captures across
+120 games. It still needs a routing signal. The two remaining seed-7
+captures had no escape on the last tick in exact retrospective replays.
+Investigate earlier decisions and endgame progress as separate problems.
+
+**Delivery and validation.** Use the guarded linear preset in the GUI
+and bench on supported settings. Preserve historical files as unguarded
+and retain the independent frozen teacher. The seeded 250k-step GUI
+controller matched the bench weights exactly. The app test loaded
+`policies/linear-route-seed7.json` and observed a full clear in current-agent
+watch. All 323 tests, both TypeScript checks, lint, production build,
+diff checks and the deterministic learning smoke passed. The build still
+reports the large optional CNN chunk. See `scripts/route-study.ts` and
+`bench-out/route-study/final/{check.json,ablation.json,failures.jsonl,parity.log}`.
+The UI test uses jsdom. No browser rendering speed or CUDA result is implied.
