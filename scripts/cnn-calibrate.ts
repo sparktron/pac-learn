@@ -7,6 +7,7 @@ import { initializeBenchBackend } from './tensor-backend';
 import { PacmanEnvironment } from '../src/env/environment';
 import { SeededRng } from '../src/engine/prng';
 import type { Action } from '../src/engine/types';
+import { DEFAULT_REWARD, REWARD_PRESETS, type RewardConfig } from '../src/rl/rewardPresets';
 
 await initializeBenchBackend('cpu');
 const dirs = process.argv.slice(2);
@@ -16,6 +17,13 @@ const panel = Array.from({length:24}, (_,i)=>6000000+i);
 const horizon = 4;
 for (const dir of dirs) {
   const summary = JSON.parse(readFileSync(join(dir,'summary.json'),'utf8'));
+  // Q-values estimate returns under the reward they were trained on, so the
+  // replay must use it too. Older summaries recorded only the preset name.
+  const preset: string = summary.config.preset ?? 'default';
+  const trainingReward: RewardConfig | undefined = summary.config.trainingReward
+    ?? (Object.prototype.hasOwnProperty.call(REWARD_PRESETS, preset) ? REWARD_PRESETS[preset] : undefined);
+  if (!trainingReward) throw new Error(`${dir}: no trainingReward and unknown preset '${preset}'`);
+  const reward = { ...DEFAULT_REWARD, ...trainingReward };
   const agent = new CnnDqnAgent({...summary.config.hyper,epsilon:0}, parseCnnObservation(summary.config.observation ?? 'legacy'));
   const checkpoint = readFileSync(join(dir,'online.f32'));
   const values = new Float32Array(checkpoint.buffer.slice(checkpoint.byteOffset,checkpoint.byteOffset+checkpoint.byteLength));
@@ -39,7 +47,7 @@ for (const dir of dirs) {
   const buckets: Record<string,{q:number;g:number}[]> = {'terminal':[], '1-4 before terminal':[], '5-19 before terminal':[], '20+ before terminal':[]};
   for(const seed of panel){
     const env = new PacmanEnvironment();
-    env.setParams({mazeId:'pacman-classic',numGhosts:2,maxEpisodeSteps:summary.config.maxSteps});
+    env.setParams({mazeId:'pacman-classic',numGhosts:2,maxEpisodeSteps:summary.config.maxSteps,reward});
     env.reset(seed);
     const planner = new SeededRng(seed ^ 0x5a17);
     const trace = [];
