@@ -1,6 +1,7 @@
 # Plan: a learned policy that does not need the route guard
 
-Status: design only (2026-12-15). Nothing here has been trained. The production
+Status (2026-12-15): §1 is implemented behind the `escapeFeatures` flag, and
+Gate 1 has passed (see "Gate 1 result" below). §2–6 are design only. The production
 agent is still linear Q-learning over nine action features, plus the hand-written
 escape-route guard and stall routing (`src/env/escapeRoutes.ts`,
 `src/env/survivalPlanner.ts`). Greedy play adds a sampled-future survival
@@ -59,6 +60,17 @@ discard their weights, and `routePlanner` stays.
 
 *Why this beats the CNN attempts:* the guard's ~6 µs computation becomes an
 input, so the learner no longer has to find interception geometry from pixels.
+
+*As implemented* (`EscapeRoutes.actionFeatures`, `escapeFeatures=1`, feature
+schema 8): five values per move, each in [0, 1]. Two details differ from the
+list above:
+
+- Threat time and pellet distance use `EscapeRoutes`' own cached ghost fields,
+  with the guard's ghost filter, rather than `survivalPlanner.ts`.
+- Breadth counts the BFS frontier at exactly the horizon, capped at 8 tiles.
+
+A policy file records the flag, and `load` refuses a mismatch. Old schema-6
+policies are unaffected because the flag defaults to off.
 
 ### 2. Auxiliary collision-risk prediction
 
@@ -140,19 +152,46 @@ as the main independence metric.
 Stop any track that fails its gate twice with different hyperparameters, and
 record it in `ENGINEERING_JOURNAL.md`.
 
+### Gate 1 result (2026-12-15): passed
+
+Linear Q was trained and played with no guard, five training seeds × 1,000
+games. Clears out of 5,000:
+
+| Play | Panel | No-feature control | `escapeFeatures=1` | Paired Δ [95% CI] |
+|---|---|---:|---:|---|
+| G0 | 153M | 1,750 | 4,503 | +.551 [.520, .581] |
+| G0 | 174M (unopened) | 1,725 | 4,464 | +.548 [.517, .578] |
+| escape guard | 153M | 4,952 | 4,706 | −.049 [−.058, −.041] |
+| verified-endgame | 153M | 4,995 | 4,980 | −.003 [−.006, −.0004] |
+
+- Every features seed cleared 827–951 of 1,000, against the 362 target.
+- The bar "beats 0/1,000" turned out to be weak. That figure came from
+  guard-trained weights played without the guard. A control trained without
+  the guard and without the features already clears 35%.
+- G0 is still far from the 99.5% promotion bar: about 10% of games end in
+  capture.
+- The features make *guarded* play worse, mostly through endgame stalls
+  (timeouts). They stay off by default.
+
+Details are in `ENGINEERING_JOURNAL.md` ("Gate 1") and `test_history.md`.
+
 ## RTX 3090 commands (run by the user; not launched here)
 
-Use Node 22, as the earlier native CUDA runs did. The `escapeFeatures` flag and the
-scripts in steps 2–4 do not exist yet; they are this plan's implementation tasks. Gate 1 needs no
-GPU and should run first.
+Use Node 22, as the earlier native CUDA runs did. The `escapeFeatures` flag exists,
+and Gate 1 has been run with the commands below. The scripts in steps 2–4 do not exist yet;
+they are this plan's implementation tasks.
 
 ```sh
 nvm use 22
-# Gate 1 (CPU): escape-depth features, linear, no guard at inference.
-for s in 31 43 59 71 89; do node ./node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- \
-  algorithm=linear routeGuard=0 escapeFeatures=1 seed=$s trainingSteps=250000 evalEvery=0 snapshotEvery=0 \
-  outDir=bench-out/indep/gate1/$s & done; wait
-scripts/planner-panel.sh bench-out/indep/gate1-eval/31 bench-out/indep/gate1/31/policy-latest.json none 153000000 1000 8
+# Gate 1 (CPU, done): escape-depth features vs a no-feature control, linear, no guard at inference.
+O=bench-out/indep/gate1
+for e in 0 1; do for s in 31 43 59 71 89; do node ./node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- \
+  algorithm=linear routeGuard=0 escapeFeatures=$e seed=$s trainingSteps=250000 evalEvery=0 snapshotEvery=0 \
+  outDir=$O/f$e-$s & done; done; wait
+for e in 0 1; do for s in 31 43 59 71 89; do
+  scripts/planner-panel.sh $O/eval/f$e-$s $O/f$e-$s/policy-latest.json none 153000000 1000 2; done; done
+node ./node_modules/vite-node/dist/cli.mjs scripts/paired-arms-report.ts -- $O/report-153M.md 31,43,59,71,89 \
+  "control=$O/eval/f0-{s}:$O/f0-{s}" "escapeFeatures=$O/eval/f1-{s}:$O/f1-{s}"
 
 # Step 2: label teacher rollouts with exact-fork collision and pellet targets (CPU, parallel shards).
 node ./node_modules/vite-node/dist/cli.mjs scripts/distill-dataset.ts -- bench-out/indep/data 160000000 2000 --shards 16

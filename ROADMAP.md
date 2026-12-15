@@ -17,11 +17,29 @@ survival rescue (`playPlanner: 'verified-endgame'`).
 Evidence is in `ENGINEERING_JOURNAL.md` and `test_history.md`, under
 2026-12-15 "Survival planners".
 
-1. **Planner-independent learning** (`ML_INDEPENDENCE_PLAN.md`). Start with
-   action-conditioned escape-depth features (§1). Add the collision-risk and
-   pellet-routing auxiliary targets (§2–3) on CPU. Report every result with
-   the planner disabled as well. Start GPU distillation and DAgger only after
-   Gate 1 passes.
+1. **Planner-independent learning** (`ML_INDEPENDENCE_PLAN.md`).
+   - **Gate 1 passed.** The §1 escape-route features (`escapeFeatures=1`,
+     off by default) raised unguarded linear Q from 1,750 to 4,503 of 5,000
+     clears on 153M. On the unopened panel 174M the figures were 1,725 and
+     4,464. Paired gain: +55 points.
+   - **Guarded play got worse** with the features: 4,706 vs 4,952 under the
+     escape guard, mostly endgame timeouts. With `verified-endgame`
+     the gap narrows to 0.3 points (4,980 vs 4,995).
+   - **Surprise.** The no-feature control, trained without the guard and
+     played with `verified-endgame`, cleared 4,995 on 153M. Arm E cleared
+     4,990; the paired difference is not significant. Before changing any
+     default, confirm on an unopened panel whether guard-free training
+     matches the production recipe.
+   - **Next on CPU:**
+     - (a) Train the features with endgame routing (arm C recipe plus
+       `escapeFeatures=1`) and recheck guarded play.
+     - (b) Add the collision-risk and pellet-routing auxiliary targets
+       (§2–3), using the five features as inputs.
+     - (c) Cut the 3× training cost of computing the features on every
+       observation.
+   - Report every result with the planner disabled as well. GPU
+     distillation and DAgger are now unblocked, but wait until (a) shows
+     whether the features can coexist with the guard.
 2. **Remaining captures (3–9 per 5,000).** Most come from the weak training
    seed 89 and from games where two samples underestimate risk. Try these
    options:
