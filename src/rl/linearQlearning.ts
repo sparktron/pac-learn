@@ -43,6 +43,7 @@
  */
 
 import { isRoutePlanner, type RoutePlanner } from '../env/survivalPlanner';
+import { ESCAPE_FEATURES_PER_ACTION } from '../env/escapeRoutes';
 import { type Observation, PELLET_SEARCH_RADIUS } from '../env/observation';
 import { type Action, ACTIONS, DIRECTIONS, DIR_VEC, reverseAction } from '../engine/types';
 import type { GreedyTieBreak } from './qlearning';
@@ -80,6 +81,9 @@ export interface SerializedLinearPolicy {
   /** Planner for greedy play when it differs from the training planner.
    *  Absent: play uses `routePlanner`. */
   playPlanner?: RoutePlanner;
+  /** True when the weights include the §1 escape-route features; the
+   *  environment must then set `escapeFeatures`. Absent: false. */
+  escapeFeatures?: boolean;
   mazeId: string;
   timestamp: string;
   numGhostsEncoded: number;
@@ -124,6 +128,11 @@ const WALL_BIT_FOR_ACTION = [0, 2, 3, 1];
 // four-panel confirmation: 33.72–36.79% mean greedy wins versus 27.75% bounded.
 const FEATURE_SCHEMA_VERSION = 6;
 const CORRIDOR_FEATURE_SCHEMA_VERSION = 7;
+// Optional escape-route features (ML_INDEPENDENCE_PLAN §1, Dec 2026) append
+// ESCAPE_FEATURES_PER_ACTION values after the base (and corridor) features.
+// The default schema stays 6, so existing policies load unchanged.
+const ESCAPE_FEATURE_SCHEMA_VERSION = 8;
+const CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION = 9;
 const CORRIDOR_MARGIN_SCALE = 12;
 
 // D5.8: normalization constants. Linear FA + bootstrapping + off-policy is the
@@ -146,8 +155,9 @@ const EDIBLE_CHASE_RADIUS = 8;
  * move is blocked by a wall the env keeps Pac-Man in place, so the post-move
  * offsets equal the current ones in that case.
  */
-export function extractFeatures(obs: Observation, action: Action, corridorExitFeature = false): Float32Array {
-  const features = new Float32Array(NUM_FEATURES + Number(corridorExitFeature));
+export function extractFeatures(obs: Observation, action: Action, corridorExitFeature = false,
+  escapeFeatures = false): Float32Array {
+  const features = new Float32Array(featureCount(corridorExitFeature, escapeFeatures));
   // 0: Bias term
   features[0] = 1.0;
 
@@ -205,7 +215,20 @@ export function extractFeatures(obs: Observation, action: Action, corridorExitFe
     const margin = obs.corridorExitMargins?.[action] ?? 0;
     features[NUM_FEATURES] = Math.max(-1, Math.min(1, margin / CORRIDOR_MARGIN_SCALE));
   }
+  if (escapeFeatures) {
+    // Escape depth, tie for best depth, escape breadth, threat arrival time
+    // and ghost-aware pellet distance for this move; zero when absent.
+    const base = NUM_FEATURES + Number(corridorExitFeature);
+    const values = obs.escapeActionFeatures;
+    for (let k = 0; k < ESCAPE_FEATURES_PER_ACTION; k++) {
+      features[base + k] = values?.[action * ESCAPE_FEATURES_PER_ACTION + k] ?? 0;
+    }
+  }
   return features;
+}
+
+export function featureCount(corridorExitFeature = false, escapeFeatures = false): number {
+  return NUM_FEATURES + Number(corridorExitFeature) + (escapeFeatures ? ESCAPE_FEATURES_PER_ACTION : 0);
 }
 
 export class LinearQLearningAgent {
@@ -257,11 +280,12 @@ export class LinearQLearningAgent {
   playPlanner: RoutePlanner | null;
 
   constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false, private readonly defaultGuard = false,
-    private readonly defaultPlanner: RoutePlanner = 'escape', private readonly defaultPlayPlanner: RoutePlanner | null = null) {
+    private readonly defaultPlanner: RoutePlanner = 'escape', private readonly defaultPlayPlanner: RoutePlanner | null = null,
+    readonly escapeFeatures = false) {
     this.routeGuard = defaultGuard;
     this.routePlanner = defaultPlanner;
     this.playPlanner = defaultPlayPlanner;
-    this.w = new Float32Array(NUM_FEATURES + Number(corridorExitFeature));
+    this.w = new Float32Array(featureCount(corridorExitFeature, escapeFeatures));
     this.wTarget = new Float32Array(this.w.length);
     this.hyper = { ...hyper };
     // D5.1: weights start at zero (Float32Array is zero-filled), for full
@@ -297,7 +321,7 @@ export class LinearQLearningAgent {
   }
 
   private qValueWith(weights: Float32Array, obs: Observation, action: Action): number {
-    const features = extractFeatures(obs, action, this.corridorExitFeature);
+    const features = extractFeatures(obs, action, this.corridorExitFeature, this.escapeFeatures);
     let q = 0;
     for (let i = 0; i < this.w.length; i++) {
       q += weights[i] * features[i];
@@ -377,7 +401,7 @@ export class LinearQLearningAgent {
   private applyNStep(transitions: readonly NStepTransition[]): void {
     const first = transitions[0];
     const last = transitions[transitions.length - 1];
-    const features = extractFeatures(first.obs, first.action, this.corridorExitFeature);
+    const features = extractFeatures(first.obs, first.action, this.corridorExitFeature, this.escapeFeatures);
     const currentQ = this.qValue(first.obs, first.action);
 
     // D9: bootstrap off the target weights (frozen between syncs) when
@@ -463,6 +487,7 @@ export class LinearQLearningAgent {
   }
 
   private get featureSchemaVersion(): number {
+    if (this.escapeFeatures) return this.corridorExitFeature ? CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION : ESCAPE_FEATURE_SCHEMA_VERSION;
     return this.corridorExitFeature ? CORRIDOR_FEATURE_SCHEMA_VERSION : FEATURE_SCHEMA_VERSION;
   }
 
@@ -472,6 +497,7 @@ export class LinearQLearningAgent {
       routeGuard: this.routeGuard,
       routePlanner: this.routePlanner,
       ...(this.playPlanner === null ? {} : { playPlanner: this.playPlanner }),
+      ...(this.escapeFeatures ? { escapeFeatures: true } : {}),
       mazeId,
       timestamp: new Date().toISOString(),
       numGhostsEncoded: this.trainedNumGhosts ?? numGhostsEncoded,
@@ -487,6 +513,7 @@ export class LinearQLearningAgent {
     if ((data.routeGuard !== undefined && typeof data.routeGuard !== 'boolean')
       || (data.routePlanner !== undefined && !isRoutePlanner(data.routePlanner))
       || (data.playPlanner !== undefined && !isRoutePlanner(data.playPlanner))
+      || (data.escapeFeatures ?? false) !== this.escapeFeatures
       || data.version !== this.featureSchemaVersion
       || (currentNumGhosts !== undefined && data.numGhostsEncoded !== undefined
         && data.numGhostsEncoded !== currentNumGhosts)) return false;

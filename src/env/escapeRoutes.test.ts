@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { directionToAction } from '../engine/types';
 import { PacmanEnvironment } from './environment';
-import { EscapeRoutes, supportsRouteGuard } from './escapeRoutes';
+import { ESCAPE_FEATURES_PER_ACTION, EscapeRoutes, supportsRouteGuard } from './escapeRoutes';
 import { LinearQLearningAgent } from '../rl/linearQlearning';
 import { LINEAR_HYPER_DEFAULTS } from '../rl/hyperDefaults';
 import { TrainingController, policyActions } from '../rl/trainingController';
@@ -84,5 +84,61 @@ describe('linear route guard', () => {
     const resumed = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS);
     expect(resumed.load(saved, 2)).toBe(true);
     expect(policyActions(env, resumed)).toEqual([left]);
+  });
+});
+
+describe('escape-route features', () => {
+  const K = ESCAPE_FEATURES_PER_ACTION;
+  const slice = (values: readonly number[], action: number) => values.slice(action * K, action * K + K);
+
+  test('are attached only when enabled and leave dynamics and randomness unchanged', () => {
+    const env = board();
+    const plain = env.fork();
+    expect(plain.observe().escapeActionFeatures).toBeUndefined();
+    env.setParams({ escapeFeatures: true });
+    const values = env.observe().escapeActionFeatures!;
+    expect(values).toHaveLength(4 * K);
+    expect(values.every(v => v >= 0 && v <= 1)).toBe(true);
+    const legal = env.getLegalActionIndices();
+    for (let a = 0; a < 4; a++) if (!legal.includes(a as never)) expect(slice(values, a)).toEqual([0, 0, 0, 0, 0]);
+    const { obs, ...rest } = env.step(left);
+    const { obs: plainObs, ...plainRest } = plain.step(left);
+    expect(rest).toEqual(plainRest);
+    expect(plainObs.escapeActionFeatures).toBeUndefined();
+    expect(obs.escapeActionFeatures).toHaveLength(4 * K);
+    expect({ ...obs, escapeActionFeatures: undefined }).toEqual({ ...plainObs, escapeActionFeatures: undefined });
+    expect(env.nextRand()).toEqual(plain.nextRand());
+  });
+
+  test('encode what the guard keeps and why', () => {
+    const env = board();
+    env.setParams({ escapeFeatures: true });
+    const values = env.observe().escapeActionFeatures!;
+    const keep = env.getRouteActions('escape');
+    for (const a of env.getLegalActionIndices()) expect(slice(values, a)[1]).toBe(keep.includes(a) ? 1 : 0);
+    // The ghost approaches from the right: that move is shallower, sooner
+    // threatened and narrower than the escape to the left.
+    const [r, l] = [slice(values, right), slice(values, left)];
+    expect(r[0]).toBeLessThan(l[0]);
+    expect(r[3]).toBeLessThan(l[3]);
+    expect(r[2]).toBeLessThanOrEqual(l[2]);
+    // With pellets on both sides the left one is the only safe route.
+    expect(l[4]).toBeLessThan(1);
+  });
+
+  test('pellet distance counts the move itself and ignores pellets behind a threat', () => {
+    const env = board();
+    env.ghosts[0].releaseDelay = 60;
+    env.world.pellets.forEach(row => row.fill(false));
+    env.world.powerPellets.forEach(row => row.fill(false));
+    env.world.pellets[23][16] = true;
+    const pac = env.getPacmen()[0].pos;
+    const graph = new EscapeRoutes(env.world);
+    const features = () => graph.actionFeatures(env.world, pac, env.ghosts, 1, false);
+    const distRight = 16 - pac.x;
+    expect(slice(features(), right)[4]).toBeCloseTo(distRight / 40);
+    expect(slice(features(), left)[4]).toBeGreaterThan(distRight / 40);
+    Object.assign(env.ghosts[1], { pos: { x: 17, y: 23 }, inBox: false, releaseDelay: 0, lastDir: 'left' });
+    expect(slice(features(), right)[4]).toBe(1);
   });
 });
