@@ -6,11 +6,11 @@ from pathlib import Path
 import numpy as np
 
 
-def read(path, key):
+def read(path, key, label):
     data = json.loads(Path(path).read_text())
     rows = data["rows"]
     return (np.asarray([r[key] for r in rows], dtype=np.float64),
-            np.asarray([r["captured"] for r in rows], dtype=np.float64),
+            np.asarray([r[label] for r in rows], dtype=np.float64),
             {r["seed"] for r in rows})
 
 
@@ -46,12 +46,15 @@ def fit(x, y, xv, yv, seed):
 
 
 def main():
-    if len(sys.argv) != 4:
-        raise SystemExit("usage: train-capture-predictor.py TRAIN VALIDATION OUTPUT")
-    output = {"epochs": 40, "batchSize": 256, "learningRate": .001, "hidden": 32, "runs": {}}
-    for key in ("basic", "rich"):
-        x, y, train_seeds = read(sys.argv[1], key)
-        xv, yv, valid_seeds = read(sys.argv[2], key)
+    if len(sys.argv) not in (4, 5):
+        raise SystemExit("usage: train-capture-predictor.py TRAIN VALIDATION OUTPUT [captured|immediateCapture]")
+    label = sys.argv[4] if len(sys.argv) == 5 else "captured"
+    if label not in ("captured", "immediateCapture"):
+        raise ValueError("unknown label")
+    output = {"epochs": 40, "batchSize": 256, "learningRate": .001, "hidden": 32, "label": label, "runs": {}}
+    for key in ("basic", "spatial"):
+        x, y, train_seeds = read(sys.argv[1], key, label)
+        xv, yv, valid_seeds = read(sys.argv[2], key, label)
         if train_seeds & valid_seeds:
             raise ValueError("training and validation games overlap")
         output["runs"][key] = [fit(x, y, xv, yv, seed) for seed in (1, 2, 3, 4, 5)]
