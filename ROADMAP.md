@@ -1,6 +1,49 @@
 # Development Roadmap — Training Quality
 
-## 2026-12-15 — Full-board priority
+## 2026-12-15 (later) — Next phase after the planner study
+
+The default linear recipe trains with the escape guard plus endgame stall
+routing (`routePlanner: 'endgame'`). Greedy play adds a sampled-future
+survival rescue (`playPlanner: 'verified-endgame'`).
+
+- **Five-seed result:** 4,985–4,992 of 5,000 clears on two confirmation
+  panels.
+- **Previous recipe:** 4,917–4,926.
+- **Bundled policy:** `policies/linear-endgame-seed31.json` cleared 995–1,000
+  per 1,000 on five panels.
+- **Gap:** the 99.9% target is not met.
+- **Planner dependence:** the weights still clear 0/1,000 without the planner.
+
+Evidence is in `ENGINEERING_JOURNAL.md` and `test_history.md`, under
+2026-12-15 "Survival planners".
+
+1. **Planner-independent learning** (`ML_INDEPENDENCE_PLAN.md`). Start with
+   action-conditioned escape-depth features (§1). Add the collision-risk and
+   pellet-routing auxiliary targets (§2–3) on CPU. Report every result with
+   the planner disabled as well. Start GPU distillation and DAgger only after
+   Gate 1 passes.
+2. **Remaining captures (3–9 per 5,000).** Most come from the weak training
+   seed 89 and from games where two samples underestimate risk. Try these
+   options:
+   - give the guard's BFS ghost heading and targeting, so it raises fewer
+     false alarms;
+   - search adaptively, adding samples only when sampled survival is
+     marginal;
+   - select a checkpoint by planner-disabled danger weights.
+
+   Measure each option on new panels. Panels 153M, 159M and 171M are now
+   development panels.
+3. **Remaining timeouts (about 5 per 5,000).** Inspect what endgame routing
+   does when no safe path to a pellet exists. Test choosing among several
+   targets before adding new search.
+4. **Frame budget.** The slowest verified decision reached 16.7 ms in
+   Chromium. Cap search nodes per tick, or spread search over idle frames,
+   before raising the sample count.
+5. **Seed variance.** Seeds 71 (under escape) and 89 (under endgame) are
+   weak. Before shipping any new default, run at least five training seeds
+   and confirm on an unopened panel.
+
+## 2026-12-15 — Full-board priority (superseded by the entry above)
 
 The default linear learner now uses the route guard and bounded temporal
 difference updates on the two-ghost Classic board. The shipped checkpoint
