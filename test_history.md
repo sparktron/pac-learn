@@ -2018,3 +2018,126 @@ runner accepts saved policies or the existing recovery study directory.
 node ./node_modules/vite-node/dist/cli.mjs scripts/route-study.ts -- bench-out/guard-check.json 151000000 1000 bench-out/route-study/final/seed7-control/policy-latest.json policies/linear-route-seed7.json
 node ./node_modules/vite-node/dist/cli.mjs scripts/route-study.ts -- bench-out/guard-cnn.json 133000000 40 --recovery bench-out/cnn-teacher-recovery-sequence-screen
 ```
+
+### 2026-12-15 — Survival planners, endgame routing and controlled arms
+
+Node 22.23.5 on the classic two-ghost board at full density, with standard
+rules and the 1,000-step cap. Greedy evaluation uses ties seeded with
+`seed ^ 0xE0A1`. All paths are relative to `bench-out/planner/` unless
+stated.
+
+**Failure forensics** (`bench-out/forensics/phase1/`): seed-7 policy, panel
+151000000.
+
+| Game | Outcome | Point of no return | Repeated states | Guard removed pellet direction (per 1,000) | Independent replays cleared |
+|---|---|---:|---:|---:|---:|
+| 181 | capture at 359 | 355 | 0 | 21 of 359 decisions | 20/20 |
+| 342 | capture at 416 | 412 | 0 | 35 of 416 decisions | 20/20 |
+| 016 | timeout | — | 107 | 326 | 2/20 |
+| 721 | timeout | — | 120 | 326 | 2/20 |
+| 938 | timeout | — | 111 | 319 | 4/20 |
+
+**Planner study** (`fresh152/*/merged.json`): seed-7 policy, untouched panel
+152000000, 1,000 games. Search used 2 samples, depth 12 and radius 6.
+
+| Planner | Clears | Captures | Timeouts | Latency p95 µs (contended) |
+|---|---:|---:|---:|---:|
+| escape | 995 | 2 | 3 | 90 |
+| verified, override | 714 | 286 | 0 | 3,140 |
+| verified, restrict | 995 | 2 | 3 | 150 |
+| verified, rescue | 996 | 1 | 3 | 10,800 |
+| endgame | 999 | 1 | 0 | 100 |
+| verified-endgame, rescue | 999 | 1 | 0 | 10,730 |
+
+**Controlled arms** (`arms/`; `scripts/planner-arms.sh` and
+`scripts/planner-arms-report.ts`): five training seeds (31, 43, 59, 71, 89),
+250k steps each, tdClip 100. Every arm used the same games.
+
+| Arm | Training planner | Play planner | Training s / 250k | Training wins (all seeds) |
+|---|---|---|---:|---:|
+| A | escape | escape | 31 | 1873/1963 |
+| B | verified | verified | 716 | — |
+| C | endgame | endgame | 31 | 1952/2007 |
+| D | verified-endgame | verified-endgame | 711 | — |
+| E | C weights | verified-endgame | 31 | 1952/2007 |
+
+Clears / captures / timeouts across 5,000 games (5 seeds × 1,000):
+
+| Arm | 153000000 (development) | 159000000 (confirmation 1) | 171000000 (confirmation 2) |
+|---|---|---|---|
+| A | 4909 / 24 / 67 | 4926 / 27 / 47 | 4917 / 28 / 55 |
+| B | 4894 / 13 / 93 | — | — |
+| C | 4972 / 23 / 5 | 4971 / 24 / 5 | 4966 / 28 / 6 |
+| D | 4982 / 11 / 7 | 4983 / 7 / 10 | — |
+| E | 4990 / 5 / 5 | 4992 / 3 / 5 | 4985 / 9 / 6 |
+
+Per training seed (31 / 43 / 59 / 71 / 89), as clears/captures/timeouts:
+
+| Panel | Arm | 31 | 43 | 59 | 71 | 89 |
+|---|---|---|---|---|---|---|
+| 153M | A | 988/3/9 | 988/3/9 | 990/4/6 | 955/11/34 | 988/3/9 |
+| 153M | C | 996/3/1 | 996/3/1 | 996/3/1 | 996/4/0 | 988/10/2 |
+| 153M | E | 999/0/1 | 999/0/1 | 999/0/1 | 999/1/0 | 994/4/2 |
+| 159M | A | 994/3/3 | 994/3/3 | 996/3/1 | 948/15/37 | 994/3/3 |
+| 159M | C | 997/3/0 | 997/3/0 | 997/3/0 | 997/3/0 | 983/12/5 |
+| 159M | E | 1000/0/0 | 1000/0/0 | 1000/0/0 | 1000/0/0 | 992/3/5 |
+| 171M | A | 992/4/4 | 992/4/4 | 991/4/5 | 950/12/38 | 992/4/4 |
+| 171M | C | 995/4/1 | 995/4/1 | 995/4/1 | 995/4/1 | 986/12/2 |
+| 171M | E | 998/1/1 | 998/1/1 | 998/1/1 | 998/1/1 | 993/5/2 |
+
+Paired differences use a game-seed cluster bootstrap (4,000 resamples).
+"Wins" counts games the arm cleared and the reference lost; "losses" the
+reverse.
+
+| Comparison | Panel | Wins / losses | Δ clear rate | 95% CI |
+|---|---|---|---:|---|
+| C vs A | 153M | 81 / 18 | +.0126 | [.0084, .0170] |
+| C vs A | 159M | 65 / 20 | +.0090 | [.0060, .0124] |
+| C vs A | 171M | 69 / 20 | +.0098 | [.0066, .0132] |
+| E vs A | 153M | 90 / 9 | +.0162 | [.0112, .0216] |
+| E vs A | 159M | 74 / 8 | +.0132 | [.0090, .0176] |
+| E vs A | 171M | 78 / 10 | +.0136 | [.0094, .0182] |
+| E vs C | 153M | 18 / 0 | +.0036 | [.0012, .0068] |
+| E vs C | 159M | 21 / 0 | +.0042 | [.0016, .0074] |
+| E vs C | 171M | 19 / 0 | +.0038 | [.0014, .0070] |
+| B vs A | 153M | — | −.0030 | [−.0072, .0014] |
+| D vs C | 153M, 159M | — | +.0020, +.0024 | not significant |
+
+E was designed after seeing the 159M results. 171M had not been opened
+before that.
+
+**Stability** (`arms/C-long`): C, seed 107, 5,000 episodes (2,758,890
+steps, 289 s). Every 500 episodes it scored on 154000000, out of 50:
+50, 48, 48, 48, 50, 48, 48, 48, 48, 48.
+
+**Bundled-policy candidates** (`bundle/`): play with `verified-endgame`
+unless stated.
+
+| Policy | 152M | 153M | 159M | 171M | 172M |
+|---|---|---|---|---|---|
+| linear-endgame-seed31 (C-31) | 999/0/1 | 999/0/1 | 1000/0/0 | 998/1/1 | 995/1/4 |
+| seed 7 retrained with endgame | 992/6/2 | — | — | 993/5/2 | — |
+| linear-route-seed7 | 999/1/0 | — | — | — | 995/3/2 |
+| linear-route-seed7, escape | 995/2/3 | — | — | 992/1/7 | 992/5/3 |
+
+**Latency per decision** (observe, route, greedy action):
+
+| Setting | Planner | p50 | p95 | p99 | Max |
+|---|---|---:|---:|---:|---:|
+| Chromium 156, timer 0.1 ms | escape | 0 ms | 0.1 ms | 0.1 ms | 0.9 ms |
+| Chromium 156, timer 0.1 ms | endgame | 0 ms | 0.1 ms | 0.1 ms | 1.8 ms |
+| Chromium 156, timer 0.1 ms | verified-endgame | 0 ms | 0.7 ms | 1.8 ms | 16.7 ms |
+| Node, idle, 200 games, seed31 | escape | 10 µs | 50 µs | 80 µs | 3.0 ms |
+| Node, idle, 200 games, seed31 | endgame | 10 µs | 50 µs | 90 µs | 4.1 ms |
+| Node, idle, 200 games, seed31 | verified-endgame | 30 µs | 1.35 ms | 5.7 ms | 17.8 ms |
+
+With 20–30 processes running in parallel, Node p95 for verified rose to
+5–18 ms. Those contended numbers appear only in the arms reports.
+
+Reproduce the comparison with these commands:
+
+```sh
+scripts/planner-arms.sh bench-out/planner/arms 153000000
+node ./node_modules/vite-node/dist/cli.mjs scripts/planner-arms-report.ts -- bench-out/planner/arms bench-out/planner/arms/report.md eval
+scripts/planner-panel.sh OUT policies/linear-endgame-seed31.json verified-endgame 171000000 1000 8
+```

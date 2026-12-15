@@ -12,32 +12,64 @@ Engineering decisions, failed experiments, and lessons learned are recorded in
 
 Choose **Linear FA** and **AI watch · current agent** with the default
 two-ghost Classic settings. Click **Load** and select
-[`linear-route-seed7.json`](policies/linear-route-seed7.json). Check for
-**Route guard active**. The most recent game result stays on screen as
-the next game starts. **Evaluate 50 full-board games** reports greedy clears,
+[`linear-endgame-seed31.json`](policies/linear-endgame-seed31.json). The
+status line should read **Route guard active (train endgame, play
+verified-endgame)**. The most recent game result stays on screen as the
+next game starts. **Evaluate 50 full-board games** reports greedy clears,
 captures and timeouts separately from exploratory training wins.
 
-The saved weights were trained from zero for 250,000 steps. They cleared
-995 of 1,000 held-out games with the route guard and zero without it. The
-guard estimates ghost arrival times and keeps moves with the longest
-available escape path, capped at 18 moves in chase and six in scatter.
-The learner ranks those moves. Changes to the maze or dynamics can turn
-the guard off. Use **Reset Q** to start fresh after changing settings.
-Older policies load with their original unguarded action set.
+The learner ranks moves, but a hand-written route planner chooses which
+moves it may rank. **Without the planner the same weights clear 0 of 1,000
+games.** The planner has three layers:
 
-To train from scratch, use **Runtime → Max** and start **Training**, or run
+1. **Escape guard.** It estimates ghost arrival times. It keeps the moves
+   with the longest escape path, capped at 18 moves in chase and six in
+   scatter.
+2. **Endgame routing.** After 40 ticks without a pellet, it follows the
+   shortest ghost-safe path to the nearest reachable pellet.
+3. **Verified play** (greedy play only). When a ghost is within six tiles or
+   the guard reports danger, it samples two possible ghost futures for each
+   candidate move. It never reads the game's own random stream.
+
+Training uses layers 1–2, and play adds layer 3. The bundled weights were
+trained from zero for 250,000 steps. Five training seeds with this recipe
+cleared 4,985 of 5,000 games on an untouched panel. That is 99.7%, short of
+the 99.9% target. The old escape-only recipe cleared 4,917. Browser decision
+time was p95 0.7 ms and p99 1.8 ms. The slowest single decision took 16.7 ms.
+
+[`linear-route-seed7.json`](policies/linear-route-seed7.json) is the earlier
+escape-only baseline. It still loads with its original planner. Older
+unguarded policies keep their original action set. Changes to the maze or
+dynamics can turn the guard off. Use **Reset Q** to start fresh after
+changing settings.
+
+To train from scratch, use **Runtime → Max** and start **Training**. Or run
 the following with Node 22 and a new output directory.
 
 ```bash
 node ./node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- \
-  trainingSteps=250000 evalEvery=100000 evalEpisodes=1000 evalPanels=151000000 \
-  snapshotEvery=0 outDir=bench-out/route-reproduction
+  seed=31 trainingSteps=250000 evalEvery=0 snapshotEvery=0 \
+  outDir=bench-out/endgame-reproduction
 ```
 
-The step cap triggers final evaluation before the first scheduled episode
-checkpoint. Add `routeGuard=0` for the unassisted control, or `tdClip=0`
-to study the guard without bounded updates. See [test history](test_history.md)
-for paired results and additional seeds.
+Evaluate a saved policy on 1,000 fresh games with the following command. Its
+final argument is the shard count.
+
+```bash
+scripts/planner-panel.sh bench-out/my-eval \
+  bench-out/endgame-reproduction/policy-latest.json verified-endgame 171000000 1000 8
+```
+
+Options:
+
+- `routePlanner=escape` reproduces the earlier recipe.
+- `playPlanner=same` evaluates with the training planner.
+- `routeGuard=0` is the unassisted control.
+
+`scripts/planner-arms.sh` reruns the controlled comparison. Then
+`scripts/planner-arms-report.ts` produces the paired tables. See
+[test history](test_history.md) and [`ML_INDEPENDENCE_PLAN.md`](ML_INDEPENDENCE_PLAN.md),
+the plan for learning these behaviors without the planner.
 
 ## Browser modes and custom tunings
 
@@ -509,6 +541,7 @@ src/
 
 ## ⚠️ Known limitations
 
+- 🛡️ Full-board clears depend on the hand-written route planner. The bundled linear weights clear 0/1,000 games without it, and clear 99.7% (not 99.9%) with it. See `ML_INDEPENDENCE_PLAN.md`.
 - 🧠 Q-table observation is compact but lossy (5×5 wall mask + nearest pellet direction + clamped ghost offsets). A neural DQN would generalise better.
 - 👥 Extra Pac-Man clones (numPacmen > 1) move randomly and do not collect pellets — a cooperative multi-agent extension is scaffold-ready.
 - ⏱️ Ghost edibility timer does not reset between episodes if Pause is used mid-episode (resets on the next `env.reset()` call).

@@ -3419,3 +3419,211 @@ diff checks and the deterministic learning smoke passed. The build still
 reports the large optional CNN chunk. See `scripts/route-study.ts` and
 `bench-out/route-study/final/{check.json,ablation.json,failures.jsonl,parity.log}`.
 The UI test uses jsdom. No browser rendering speed or CUDA result is implied.
+
+## 2026-12-15 — Failure forensics: unlucky futures, an over-cautious guard and endgame loops
+
+**Hypothesis.** The five remaining seed-7 failures on panel 151000000 fall
+into two groups: captures (181, 342) and timeouts (016, 721, 938). Each
+group has its own root cause, and the causes show in the decision traces.
+Exact replays of the future random stream may be used here, for diagnosis
+only.
+
+**Method.** `scripts/failure-forensics.ts` replays each game and records the
+following:
+
+- repeated states;
+- how often the guard removed the move toward the nearest pellet;
+- the oracle survival horizon for each decision (exact future);
+- single-move deviations that still clear;
+- 20 replays from shortly before the failure, using independent futures.
+
+Artifacts are in `bench-out/forensics/phase1/{report.md,summary.json,*.trace.json}`.
+
+**Result.**
+
+- **Captures.**
+  - Game 181 had a point of no return at step 355; capture followed at 359.
+  - Game 342 had a point of no return at 412; capture followed at 416.
+  - Every independent-future replay from shortly before cleared: 20/20 for both.
+  - The last move that would have saved each game was usually one the guard had removed.
+  - So the captures were unlucky ghost draws met by a guard that ignores ghost heading and targeting. They were not a structural trap.
+- **Timeouts.**
+  - The three games revisited 107, 120 and 111 states.
+  - Out of every 1,000 decisions, the guard removed the move toward the nearest pellet 326, 326 and 319 times.
+  - Independent replays cleared only 2, 2 and 4 of 20.
+  - These games loop when the guard blocks the only path to a pellet. Chance alone does not explain them.
+- **Weights.** The learned danger weights are small or have the wrong sign. The policy relies on the guard for survival.
+
+**Decision.** Treat survival and endgame progress as separate problems
+(Phases 2–3).
+
+**Lesson.** Replay from before the failure with independent futures. That
+separates bad luck from bad policy. An exact replay alone cannot.
+
+## 2026-12-15 — Planner study: survival search helps only as a rescue, and stall routing fixes timeouts
+
+**Hypothesis.** Fixing the guard's two failure modes improves clears without
+retraining:
+
+- its pessimism, by checking candidate moves against sampled ghost futures;
+- its endgame loops, by routing to a reachable pellet after a stall.
+
+**Change.** `src/env/survivalPlanner.ts` adds three planners to the original `escape` guard:
+
+- `verified`: survival search over sampled futures. Each decision uses a
+  `plannerFork` whose random stream is seeded from a hash of visible state.
+  It never reads the game's own stream.
+- `endgame`: once 40 ticks pass without a pellet, take the shortest
+  ghost-aware path to the nearest safe pellet.
+- `verified-endgame`: both.
+
+Verified search has three modes:
+
+| Mode | Behavior |
+|---|---|
+| override | replaces the guard |
+| restrict | filters the guard's moves |
+| rescue | runs only when the guard is under threat, or a ghost is within the radius |
+
+All runs used the seed-7 policy on the untouched panel 152000000, 1,000 games
+each. Artifacts are in `bench-out/planner/fresh152/*/merged.json`.
+
+**Result.**
+
+| Planner | Clears / 1,000 | Captures | Timeouts | Note |
+|---|---|---|---|---|
+| escape | 995 | 2 | 3 | |
+| override | 714 | 286 | 0 | rejected |
+| restrict | 995 | 2 | 3 | no change |
+| rescue | 996 | 1 | 3 | |
+| endgame | 999 | 1 | 0 | |
+| rescue + endgame | 999 | 1 | 0 | |
+
+- Overriding the guard with two samples is far too optimistic.
+- A search radius of six saved one capture that the guard alone missed, so
+  radius 6 became the default.
+
+**Decision.** Run a controlled multi-seed comparison (next entry) before
+changing defaults. A single policy on one panel cannot separate a planner
+effect from that policy's quirks.
+
+**Lesson.** A few samples per move underestimate risk. Use sampled search
+to rescue moves, not to replace a conservative filter.
+
+## 2026-12-15 — Controlled arms: train with endgame routing, play with verified rescue
+
+**Hypothesis.** The planner gains persist across training seeds and
+untouched game panels, without increasing captures. Planner choice during
+training may also change the learned weights.
+
+**Configuration.**
+
+- Production recipe: `algorithm=linear trainingSteps=250000 evalEvery=0 snapshotEvery=0`, tdClip 100.
+- Training seeds 31, 43, 59, 71 and 89.
+- Arms, by training planner:
+  - A: `escape`
+  - B: `verified`
+  - C: `endgame`
+  - D: `verified-endgame`
+- Each arm was evaluated with its own planner on 1,000 games per panel.
+- Arm E was added afterwards: C's weights, played with `verified-endgame`.
+- Paired statistics come from a game-seed cluster bootstrap (4,000
+  resamples), because all training seeds share the evaluation games.
+
+Scripts are `scripts/planner-arms.sh`, `scripts/planner-panel.sh` and
+`scripts/planner-arms-report.ts`. Artifacts are in
+`bench-out/planner/arms/{report,report-confirm159,report-confirm171}.md`.
+Raw tables are in `test_history.md`.
+
+**Result.** Clears out of 5,000:
+
+| Arm | Development panel 153M | Confirmation 159M | Confirmation 171M |
+|---|---|---|---|
+| A | 4,909 | 4,926 | 4,917 |
+| C | 4,972 | 4,971 | 4,966 |
+| D | 4,982 | 4,983 | — |
+| E | 4,990 | 4,992 | 4,985 |
+
+- **C vs A:** about one point more clears on every panel. The 95% intervals exclude zero, and timeouts fell from 47–67 to 5–6.
+- **B:** verified search during training did not beat A (−0.3 points, interval includes zero). It cost 23× the training time (716 s vs 31 s per 250k steps).
+- **D vs C:** not significant on either panel where D ran.
+- **E vs C:** better on all three panels.
+  - Paired wins/losses: 18/0, 21/0 and 19/0.
+  - Captures fell from 23–28 to 3–9.
+  - On 171M the interval was [+.0014, +.0070].
+- **Caveat.** E was designed after seeing panel 159000000. Panel 171000000 was the untouched confirmation for E.
+
+**Further checks.**
+
+- **Stability.** C trained for 5,000 episodes with seed 107. It held 48–50/50 on panel 154000000 at all ten checkpoints.
+- **Browser latency.** Measured in Chromium with the guard and greedy action per decision:
+
+  | Planner | p50 | p95 | p99 | Max |
+  |---|---|---|---|---|
+  | escape | 0 ms | 0.1 ms | 0.1 ms | 0.9 ms |
+  | endgame | 0 ms | 0.1 ms | 0.1 ms | 1.8 ms |
+  | verified-endgame | 0 ms | 0.7 ms | 1.8 ms | 16.7 ms |
+
+  Node on an idle machine, verified-endgame: p95 1.35 ms, p99 5.7 ms, max 17.8 ms.
+
+**Failures and surprises.**
+
+- **Contended latency.** With 20–30 eval processes in parallel, measured verified latency inflated to p95 8–18 ms and p99 above 20 ms. Report contended and uncontended timings separately.
+- **Weak seeds.** Training seed 71 is weak under A: 948–955/1,000, mostly timeouts. Endgame routing repaired it. Seed 89 is weak under C and E: 983–994, mostly captures. Its danger weights are slightly different.
+- **Shared outcomes.** Several training seeds converge to identical outcomes on every game.
+- **Shortfall.** No arm reached 99.9%. E is 99.70–99.84%.
+
+**Decision.**
+
+- Defaults set in `DEFAULT_TRAINING_PRESET`, which feeds both the GUI and the bench: `routePlanner: 'endgame'` and `playPlanner: 'verified-endgame'`.
+- The new play-only planner field is `playPlanner`.
+  - Training and the Bellman target keep using `routePlanner`.
+  - Saved policies without `playPlanner` play with their training planner, so old files behave unchanged.
+- Bundled `policies/linear-endgame-seed31.json` holds arm C seed-31 weights with `playPlanner: 'verified-endgame'`. Results:
+
+  | Panel | Clears / 1,000 | Note |
+  |---|---|---|
+  | 153M | 999 | development |
+  | 159M | 1,000 | |
+  | 171M | 998 | |
+  | 152M | 999 | |
+  | 172M | 995 | new, 1 capture and 4 timeouts |
+
+- A seed-7 policy retrained under `endgame` was not better: 992 on 152M, 993 on 171M. It was not bundled.
+- `linear-route-seed7.json` stays as the escape-only baseline. With `verified-endgame` it scored 995 on 172M; with escape, 992.
+- Regression tests cover:
+  - `playPlanner` persistence, validation and reset;
+  - train vs play action selection;
+  - planners recorded in the bundled policy files.
+
+**Lesson.**
+
+- Spend planner compute at play time, where it changes outcomes. Training with it changed the weights little and cost 23× the time.
+- When an arm is designed after seeing a panel, confirm it on a new one.
+
+## 2026-12-15 — Plan for planner-independent learning
+
+**Context.** The best agent is still a learned ranking over moves the
+planner allows. Without the planner the weights clear 0/1,000. The earlier
+CNN failures share three causes:
+
+- rewards and labels say which move is good but not why;
+- capture is a rare, delayed event the network must infer from raw planes;
+- imitation targets come from teacher states rather than the learner's
+  own states (covariate shift).
+
+With the guard, the recovery CNN still timed out in 116 of 120 games.
+
+**Plan.** `ML_INDEPENDENCE_PLAN.md` describes the path to removing the planner:
+
+1. Add action-conditioned escape-depth features.
+2. Add collision-risk and pellet-routing auxiliary heads.
+3. Train a small multi-task network (≤50k parameters).
+4. Distil from arm E's planner, then run DAgger with 16-move teacher sequences.
+5. Remove planner help gradually, levels G3 → G0, each with a gate and a stop rule.
+
+The document includes the RTX 3090 commands. No CNN training was launched
+in this phase.
+
+**Lesson.** Report results with the planner disabled alongside every
+planner-assisted result. Otherwise planner gains look like learning gains.
