@@ -73,6 +73,7 @@ export interface LinearQHyperParams {
 
 export interface SerializedLinearPolicy {
   algorithm: 'linear-qlearning';
+  routeGuard?: boolean;
   mazeId: string;
   timestamp: string;
   numGhostsEncoded: number;
@@ -243,7 +244,10 @@ export class LinearQLearningAgent {
   loadedNumGhosts: number | null = null;
   trainedNumGhosts: number | null = null;
 
-  constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false) {
+  routeGuard: boolean;
+
+  constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false, private readonly defaultGuard = false) {
+    this.routeGuard = defaultGuard;
     this.w = new Float32Array(NUM_FEATURES + Number(corridorExitFeature));
     this.wTarget = new Float32Array(this.w.length);
     this.hyper = { ...hyper };
@@ -349,9 +353,10 @@ export class LinearQLearningAgent {
     nextObs: Observation,
     done: boolean,
     nextLegalActions: Action[] = [...ACTIONS],
+    tdClip = 0,
   ): void {
     this.nStepBuffer.push(
-      { obs, action, reward, nextObs, done, nextLegalActions },
+      { obs, action, reward, nextObs, done, nextLegalActions, tdClip },
       this.hyper.nStep ?? 1,
     );
   }
@@ -386,7 +391,12 @@ export class LinearQLearningAgent {
       discount *= this.hyper.gamma;
     }
     if (!last.done) target += discount * bestNextQ;
-    const tdError = target - currentQ;
+    const residual = target - currentQ;
+    // Huber gradient on the prediction error, leaving rewards and TD targets
+    // intact. A late terminal update could invert the pellet-direction weight
+    // in an otherwise strong policy (Dec 15, unbounded 2,000-episode smoke).
+    const limit = first.tdClip ?? 0;
+    const tdError = limit > 0 ? Math.max(-limit, Math.min(limit, residual)) : residual;
 
     // Update the shared weights: w := w + α · (δ · f(s,a) − λ · w)
     // D5.2: the L2 decay is scaled by α (standard SGD weight decay). Inert at
@@ -417,6 +427,7 @@ export class LinearQLearningAgent {
 
   reset(): void {
     // D5.1: zero-init (see constructor) for deterministic restarts.
+    this.routeGuard = this.defaultGuard;
     this.w.fill(0);
     this.wTarget.fill(0);
     this.stepsSinceSync = 0;
@@ -443,6 +454,7 @@ export class LinearQLearningAgent {
   serialize(mazeId: string, numGhostsEncoded: number): SerializedLinearPolicy {
     return {
       algorithm: 'linear-qlearning',
+      routeGuard: this.routeGuard,
       mazeId,
       timestamp: new Date().toISOString(),
       numGhostsEncoded: this.trainedNumGhosts ?? numGhostsEncoded,
@@ -455,7 +467,8 @@ export class LinearQLearningAgent {
   /** Load a compatible policy. Returns false when its feature/environment
    *  metadata cannot be used by the current agent. */
   load(data: SerializedLinearPolicy, currentNumGhosts?: number): boolean {
-    if (data.version !== this.featureSchemaVersion
+    if ((data.routeGuard !== undefined && typeof data.routeGuard !== 'boolean')
+      || data.version !== this.featureSchemaVersion
       || (currentNumGhosts !== undefined && data.numGhostsEncoded !== undefined
         && data.numGhostsEncoded !== currentNumGhosts)) return false;
     if (data.numGhostsEncoded !== undefined
@@ -481,6 +494,8 @@ export class LinearQLearningAgent {
       endgameEpsilon: this.hyper.endgameEpsilon,
       endgameBucketThreshold: this.hyper.endgameBucketThreshold,
     };
+    // Earlier weight files and the frozen teacher used all legal actions.
+    this.routeGuard = data.routeGuard ?? false;
     this.loadedNumGhosts = data.numGhostsEncoded ?? null;
     this.trainedNumGhosts = data.numGhostsEncoded ?? null;
     this.w.set(weights);

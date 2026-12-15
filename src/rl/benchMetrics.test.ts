@@ -2,6 +2,10 @@ import { describe, expect, test } from 'vitest';
 import { inferTermReason, percentile } from './benchMetrics';
 
 describe('inferTermReason (D8.4)', () => {
+  test('a capture on the final tick is still a death', () => {
+    expect(inferTermReason(12, 1000, 1000, true)).toBe('died');
+  });
+
   test('pelletsLeft 0 → won', () => {
     expect(inferTermReason(0, 137, 1000)).toBe('won');
   });

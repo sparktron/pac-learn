@@ -16,6 +16,16 @@ const build = (params: Partial<Parameters<PacmanEnvironment['setParams']>[0]> = 
 };
 
 describe('TrainingController', () => {
+  test('evaluation uses held-out boards, honors seed overrides and counts timeouts', () => {
+    const { trainer } = build({ maxEpisodeSteps: 1 });
+    const spy = vi.spyOn(PacmanEnvironment.prototype, 'reset');
+    try {
+      expect(trainer.evaluate(2)).toMatchObject({ winRate: 0, captures: 0, timeouts: 2 });
+      trainer.evaluate(2, 9_000_000);
+      expect(spy.mock.calls.map(([seed]) => seed)).toEqual([1_000_000, 1_000_001, 9_000_000, 9_000_001]);
+    } finally { spy.mockRestore(); }
+  });
+
   test('mid-episode evaluation leaves curriculum training transitions and weights identical', () => {
     const run = (evaluate: boolean) => {
       const env = new PacmanEnvironment();

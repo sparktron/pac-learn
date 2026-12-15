@@ -32,6 +32,14 @@ const obs = (over: Partial<Observation> = {}): Observation => ({
 const ALL = [0, 1, 2, 3].map(toAction);
 
 describe('LinearQLearningAgent', () => {
+  test('clipping bounds either sign of a terminal update without scaling small errors', () => {
+    for (const reward of [-5000, -20, 20, 5000]) {
+      const agent = new LinearQLearningAgent(hyper({ alpha: 0.02 }));
+      agent.update(obs(), toAction(0), reward, obs(), true, [], 100);
+      expect(agent.w[2]).toBeCloseTo(0.02 * Math.max(-100, Math.min(100, reward)));
+    }
+  });
+
   // D5.1: weights start at zero (no Math.random), so construction is reproducible.
   test('initializes the shared weight vector to zero (D5.1/D8)', () => {
     const a = new LinearQLearningAgent(hyper());
