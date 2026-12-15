@@ -2,6 +2,14 @@ import { describe, expect, test } from 'vitest';
 import { SeededRng } from './prng';
 
 describe('SeededRng', () => {
+  test('long training streams retain the exact low 32 bits', () => {
+    const rng = new SeededRng(7);
+    const draws = 5_000_000;
+    for (let i = 0; i < draws; i++) rng.next();
+    const wrapped = new SeededRng((7 + Math.imul(draws, 0x6d2b79f5)) >>> 0);
+    expect(rng.next()).toBe(wrapped.next());
+  });
+
   test('same seed produces identical sequence (reproducibility)', () => {
     const a = new SeededRng(12345);
     const b = new SeededRng(12345);

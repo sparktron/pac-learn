@@ -5,8 +5,16 @@ export class SeededRng {
     this.state = seed >>> 0;
   }
 
+  copy(): SeededRng {
+    const copy = new SeededRng(0);
+    copy.state = this.state;
+    return copy;
+  }
+
   next(): number {
-    this.state += 0x6d2b79f5;
+    // Wrap on every draw. An unbounded JS number loses low bits after
+    // about 4.9M draws, changing the stream in long training runs.
+    this.state = (this.state + 0x6d2b79f5) >>> 0;
     let t = this.state;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
