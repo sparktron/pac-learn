@@ -5,6 +5,8 @@ import { isRoutePlanner, pelletProgressActions, ROUTE_PLANNERS, STALL, SURVIVAL,
 import { LinearQLearningAgent } from '../rl/linearQlearning';
 import { LINEAR_HYPER_DEFAULTS } from '../rl/hyperDefaults';
 import { policyActions } from '../rl/trainingController';
+import endgamePolicy from '../../policies/linear-endgame-seed31.json';
+import routePolicy from '../../policies/linear-route-seed7.json';
 
 const left = directionToAction('left');
 const right = directionToAction('right');
@@ -161,6 +163,14 @@ describe('route planner persistence', () => {
     expect(policyActions(env, a, 'play')).toEqual(env.getRouteActions('endgame'));
     a.playPlanner = null;
     expect(policyActions(env, a, 'play')).toEqual(env.getRouteActions('escape'));
+  });
+
+  test('bundled policies load with their recorded planners', () => {
+    const b = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, true);
+    expect(b.load(endgamePolicy as never, 2)).toBe(true);
+    expect([b.routeGuard, b.routePlanner, b.playPlanner]).toEqual([true, 'endgame', 'verified-endgame']);
+    expect(b.load(routePolicy as never, 2)).toBe(true);
+    expect([b.routeGuard, b.routePlanner, b.playPlanner]).toEqual([true, 'escape', null]);
   });
 
   test('playPlanner persists, is omitted when unset and old files play with routePlanner', () => {
