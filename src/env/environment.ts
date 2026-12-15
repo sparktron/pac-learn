@@ -3,6 +3,7 @@ import { DIR_VEC, DIRECTIONS, Direction, Action, actionToDirection, directionToA
 import { SeededRng } from '../engine/prng';
 import { MAZES } from '../mazes/mazes';
 import { DEFAULT_REWARD } from '../rl/rewardPresets';
+import { EscapeRoutes, supportsRouteGuard } from './escapeRoutes';
 import { CorridorExitGraph } from './corridorExit';
 import { canPacmanEnter } from './pacmanTraversal';
 import { encodeObservation, type Observation } from './observation';
@@ -159,6 +160,7 @@ export const potentialShapingReward = (
 ): number => gamma * pelletProgressPotential(nextPellets, totalPellets, scale, done)
   - pelletProgressPotential(previousPellets, totalPellets, scale, false);
 
+const escapeGraphs = new WeakMap<object, EscapeRoutes>();
 const corridorGraphs = new WeakMap<object, CorridorExitGraph>();
 
 export class PacmanEnvironment {
@@ -200,6 +202,26 @@ export class PacmanEnvironment {
   // private secondLastAction: number = -1;
   // private thirdLastAction: number = -1;
   world: WorldState = { width: 0, height: 0, pellets: [], powerPellets: [], heatmap: [], isWall: () => true, isGhostHouse: () => false, verticalTunnel: false };
+
+  /** Fork mutable episode state. With a planner seed, never consult the live RNG. */
+  fork(plannerSeed?: number): PacmanEnvironment {
+    const branch = new PacmanEnvironment();
+    // Scalar counters, timers and directions are values. The maze and the
+    // topology closures from reset are read-only throughout an episode.
+    Object.assign(branch, this);
+    branch.rng = plannerSeed === undefined ? this.rng.copy() : new SeededRng(plannerSeed);
+    branch.params = structuredClone(this.params);
+    branch.pacmen = this.pacmen.map(p => ({ ...p, pos: { ...p.pos } }));
+    branch.ghosts = this.ghosts.map(g => ({ ...g, pos: { ...g.pos } }));
+    branch.world = {
+      ...this.world,
+      ghostHouseExit: this.world.ghostHouseExit && { ...this.world.ghostHouseExit },
+      pellets: this.world.pellets.map(row => row.slice()),
+      powerPellets: this.world.powerPellets.map(row => row.slice()),
+      heatmap: this.world.heatmap.map(row => row.slice()),
+    };
+    return branch;
+  }
 
   setParams(params: Partial<EnvParams>): void {
     this.params = { ...this.params, ...params, reward: { ...this.params.reward, ...(params.reward ?? {}) } };
@@ -409,6 +431,21 @@ export class PacmanEnvironment {
    *  caller (trainer, eval, bench, AI-watch) used to inline. */
   getLegalActionIndices(): Action[] {
     return this.getLegalActions().map(directionToAction);
+  }
+
+  /** Policy-only filter. Game rules and physical legal moves stay unchanged.
+   * When all paths look risky, keep every move tied for longest escape. */
+  getRouteActions(): Action[] {
+    const legal = this.getLegalActionIndices();
+    if (legal.length <= 1 || !supportsRouteGuard(this.params)) return legal;
+    let graph = escapeGraphs.get(this.maze);
+    if (!graph) {
+      graph = new EscapeRoutes(this.world);
+      escapeGraphs.set(this.maze, graph);
+    }
+    const depths = graph.depths(this.world, this.pacmen[0].pos, this.ghosts, this.pelletsLeft, this.isScatterPhase());
+    const best = Math.max(...legal.map(a => depths[a]));
+    return legal.filter(a => depths[a] === best);
   }
 
   getLegalActions(): Direction[] {
