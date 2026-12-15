@@ -1,9 +1,20 @@
 import { SeededRng } from '../engine/prng';
 import { type Action, type Vec2 } from '../engine/types';
+import { supportsRouteGuard } from '../env/escapeRoutes';
 import { PacmanEnvironment } from '../env/environment';
 import { type GreedyTieBreak, type QLearningAgent } from './qlearning';
-import type { LinearQLearningAgent } from './linearQlearning';
+import { LinearQLearningAgent } from './linearQlearning';
 import { DEFAULT_TRAINING_PRESET, initializeTrainingEpisode } from './trainingPreset';
+
+export function guardedTraining(env: PacmanEnvironment, agent: QLearningAgent | LinearQLearningAgent): boolean {
+  return agent instanceof LinearQLearningAgent && agent.routeGuard && supportsRouteGuard(env.params);
+}
+
+/** Shared by exploration, greedy play and the Bellman target. */
+export function policyActions(env: PacmanEnvironment, agent: QLearningAgent | LinearQLearningAgent): Action[] {
+  return agent instanceof LinearQLearningAgent && agent.routeGuard
+    ? env.getRouteActions() : env.getLegalActionIndices();
+}
 
 export interface TrainingStats {
   episodeScores: number[];
@@ -29,6 +40,7 @@ export interface EpisodeRecording {
 
 export class TrainingController {
   private running = false;
+  get isRunning(): boolean { return this.running; }
   private loopId = 0;
   private rng = new SeededRng(DEFAULT_TRAINING_PRESET.seed);
   readonly stats: TrainingStats = { episodeScores: [], episodeLengths: [], epsilons: [], episodeWins: 0 };
@@ -64,11 +76,12 @@ export class TrainingController {
 
   singleStep(): void {
     const obs = this.env.observe();
-    const legal = this.env.getLegalActionIndices();
+    const legal = policyActions(this.env, this.agent);
     const action = this.agent.act(obs, legal, () => this.rng.next());
     const res = this.env.step(action);
-    const nextLegal: Action[] = res.done ? [] : this.env.getLegalActionIndices();
-    this.agent.update(obs, action, res.reward, res.obs, res.done, nextLegal);
+    const nextLegal: Action[] = res.done ? [] : policyActions(this.env, this.agent);
+    const tdClip = guardedTraining(this.env, this.agent) ? DEFAULT_TRAINING_PRESET.guardedTdClip : 0;
+    this.agent.update(obs, action, res.reward, res.obs, res.done, nextLegal, tdClip);
 
     // Record frame if recording
     if (this.recordingEpisodes) {
@@ -158,41 +171,45 @@ export class TrainingController {
 
   evaluate(
     episodes: number,
-    evalSeed = 0xE0A1,
+    evalSeed = 1_000_000,
     // Defaults to the agent's own validated tie-break rather than a single
     // shared constant: 'pellet' is a large win for the tabular agent and a
     // 6-point regression for the linear one (see defaultEvalTieBreak on each).
     tieBreak: GreedyTieBreak = this.agent.defaultEvalTieBreak,
-  ): { avgScore: number; avgLength: number; winRate: number } {
+  ): { avgScore: number; avgLength: number; winRate: number; captures: number; timeouts: number } {
     // Fail loud on a bad count instead of returning NaN: averages divide by
     // `episodes`, so 0 yields avgScore = 0/0 = NaN that silently poisons eval
     // metrics; a fractional count under-runs the loop. (Salvaged from PR #2.)
     if (!Number.isInteger(episodes) || episodes <= 0) {
       throw new Error('evaluate(): episodes must be a positive integer');
     }
-    const evalRng = new SeededRng(evalSeed);
     const env = new PacmanEnvironment();
     env.setParams(this.env.params);
     let score = 0;
     let len = 0;
     let wins = 0;
+    let captures = 0;
     for (let i = 0; i < episodes; i += 1) {
-      env.reset(i + 1000);
+      // Separate game and tie streams. One long game cannot shift later games.
+      const gameSeed = evalSeed + i;
+      const evalRng = new SeededRng(gameSeed ^ 0xE0A1);
+      env.reset(gameSeed);
       let done = false;
       while (!done) {
         const obs = env.observe();
-        const legal = env.getLegalActionIndices();
+        const legal = policyActions(env, this.agent);
         const action = this.agent.actGreedy(obs, legal, () => evalRng.next(), tieBreak);
         const res = env.step(action);
         done = res.done;
         if (done) {
           score += res.info.score;
           len += res.info.step;
-          if (res.info.pelletsLeft === 0) wins += 1;
+          if (res.info.captured) captures += 1;
+          else if (res.info.pelletsLeft === 0) wins += 1;
         }
       }
     }
-    return { avgScore: score / episodes, avgLength: len / episodes, winRate: wins / episodes };
+    return { avgScore: score / episodes, avgLength: len / episodes, winRate: wins / episodes, captures, timeouts: episodes - wins - captures };
   }
 
   setRecording(enabled: boolean): void {

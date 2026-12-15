@@ -149,6 +149,8 @@ export function useTrainingLoop({
     requestRender();
   }, [env, trainer, mazeId, numGhosts, seed, requestRender]);
 
+  useEffect(() => () => trainer.stop(), [trainer]);
+
   // Space = toggle training. D7.1: go through the refs, not the first-render
   // closures, so pressing Space after changing seed uses the current value.
   useEffect(() => {

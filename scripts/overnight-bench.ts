@@ -8,6 +8,8 @@
  *   algorithm=<tabular|linear> algorithm type (default: linear)
  *     tabular: discrete Q-table with bucketed state features (~120k states)
  *     linear:  linear approximation with continuous distance features (9 weights)
+ *   tdClip=<f>             linear TD error cap (100 with route guard, otherwise 0 = off)
+ *   routeGuard=<0|1>       linear route filter (default on with compatible settings)
  *   corridorExitFeature=<0|1> experimental tenth linear feature (default: 0)
  *
  * Q-learning options:
@@ -101,7 +103,7 @@ import {
   extractFeatures,
   type SerializedLinearPolicy,
 } from '../src/rl/linearQlearning';
-import { TrainingController } from '../src/rl/trainingController';
+import { guardedTraining, policyActions, TrainingController } from '../src/rl/trainingController';
 import { inferTermReason, percentile } from '../src/rl/benchMetrics';
 import { REWARD_PRESETS, type RewardConfig } from '../src/rl/rewardPresets';
 import { DEFAULT_TRAINING_PRESET, initializeTrainingEpisode } from '../src/rl/trainingPreset';
@@ -218,6 +220,10 @@ if (algorithmName !== 'tabular' && algorithmName !== 'linear') {
   process.exit(1);
 }
 const algorithm = algorithmName as 'tabular' | 'linear';
+const routeFlag = arg('routeGuard', algorithm === 'linear' && DEFAULT_TRAINING_PRESET.routeGuard ? '1' : '0');
+if (!['0', '1'].includes(routeFlag) || (routeFlag === '1' && algorithm !== 'linear')) {
+  throw new Error('routeGuard must be 0 or 1 and requires linear when enabled');
+}
 const corridorFlag = arg('corridorExitFeature', '0');
 if (!['0', '1'].includes(corridorFlag) || (corridorFlag === '1' && algorithm !== 'linear')) {
   console.error('[abort] corridorExitFeature must be 0 or 1 and requires algorithm=linear when enabled');
@@ -405,7 +411,7 @@ if (algorithm === 'linear') {
     lambda: 0, // L2 regularization off by default
     targetSyncSteps,
     nStep,
-  }, corridorExitFeature);
+  }, corridorExitFeature, routeFlag === '1');
 } else {
   agent = new QLearningAgent({
     alpha, gamma, epsilon, epsilonDecay, epsilonMin,
@@ -439,6 +445,7 @@ if (loadPath) {
     console.error(`[abort] policy ${loadPath} is incompatible with the selected algorithm/environment`);
     process.exit(1);
   }
+  if (agent instanceof LinearQLearningAgent && args.has('routeGuard')) agent.routeGuard = routeFlag === '1';
   // BUG FIX: agent.load() replaces hyper with the saved policy's hyper, so CLI
   // overrides (eps/epsDecay/epsMin/alpha/gamma) were silently discarded. This
   // made run2-resume and run3-explore produce byte-identical evals despite
@@ -460,6 +467,11 @@ if (loadPath) {
   console.log(`[init] hyper reapplied from CLI: α=${alpha} γ=${gamma} ε=${epsilon} decay=${epsilonDecay} epsMin=${epsilonMin}`);
 }
 
+const routeGuard = guardedTraining(env, agent);
+const tdClip = num('tdClip', routeGuard ? DEFAULT_TRAINING_PRESET.guardedTdClip : 0);
+if (tdClip < 0 || (tdClip > 0 && algorithm !== 'linear')) throw new Error('tdClip must be nonnegative and requires linear');
+if (args.get('routeGuard') === '1' && !routeGuard) throw new Error('Unsupported routeGuard environment');
+console.log(`[init] routeGuard=${routeGuard} tdClip=${tdClip}`);
 const trainer = new TrainingController(env, agent);
 trainer.setSeed(seed);
 
@@ -499,7 +511,7 @@ const writeSummary = (reason: string): void => {
   const mean   = (arr: number[]): number => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
   writeFileSync(summaryPath, JSON.stringify({
     reason,
-    config: { algorithm, corridorExitFeature, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) },
+    config: { algorithm, routeGuard, tdClip, corridorExitFeature, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) },
     elapsedSec: (Date.now() - startedAt) / 1000,
     episodes,
     totalSteps,
@@ -619,7 +631,7 @@ if (diagnosticLog) {
 
 const stepOnce = (): boolean => {
   const obs = env.observe();
-  const legal = env.getLegalActionIndices();
+  const legal = policyActions(env, agent);
   const randomDraws: number[] = [];
   const epsForDecision = effectiveEpsilon(obs);
   const action = agent.act(obs, legal, () => {
@@ -635,8 +647,8 @@ const stepOnce = (): boolean => {
   const nearestPellet = diagnosticLog ? nearestPelletDistance() : null;
   const actionSource = epsForDecision > 0 && (randomDraws[0] ?? 1) < epsForDecision ? 'random' : 'policy';
   const res = env.step(action);
-  const nextLegal = res.done ? [] : env.getLegalActionIndices();
-  agent.update(obs, action, res.reward, res.obs, res.done, nextLegal);
+  const nextLegal = res.done ? [] : policyActions(env, agent);
+  agent.update(obs, action, res.reward, res.obs, res.done, nextLegal, tdClip);
   totalSteps += 1;
   stepsSinceReport += 1;
   if (diagnosticLog) {
@@ -653,7 +665,7 @@ const stepOnce = (): boolean => {
       actionSource,
       res.reward.toFixed(2),
       res.done,
-      res.done ? inferTermReason(res.info.pelletsLeft, res.info.step, maxSteps) : '',
+      res.done ? inferTermReason(res.info.pelletsLeft, res.info.step, maxSteps, res.info.captured) : '',
       epsForDecision.toFixed(6),
       compactStateSummary(obs),
     ].join('\t'));
@@ -662,7 +674,7 @@ const stepOnce = (): boolean => {
     const score        = res.info.score;
     const length       = res.info.step;
     const pelletsLeft  = res.info.pelletsLeft;
-    const termReason   = inferTermReason(pelletsLeft, length, maxSteps);
+    const termReason   = inferTermReason(pelletsLeft, length, maxSteps, res.info.captured);
     if (termReason === 'won') totalWins += 1;
     trainer.stats.episodeScores.push(score);
     trainer.stats.episodeLengths.push(length);
@@ -733,7 +745,6 @@ const isUnavoidableCapture = (
 };
 
 const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
-  const evalRng = new SeededRng(0xE0A1);
   const scores: number[] = [];
   const pelletsLeftSamples: number[] = [];
   // Sample decisions for the tie census. Capped so a 200-game panel does not
@@ -748,6 +759,7 @@ const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
   replay?.setParams(evalEnv.params);
   for (let i = 0; i < evalEpisodes; i += 1) {
     const gameSeed = seedBase + i;
+    const evalRng = new SeededRng(gameSeed ^ 0xE0A1);
     evalEnv.reset(gameSeed);
     const path = replay ? [] as Action[] : undefined;
     let done = false;
@@ -759,9 +771,10 @@ const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
         pelletSentinelCount++;
         bucketSentinelCount[obs.pelletsRemainingBucket]++;
       }
-      const legal = evalEnv.getLegalActionIndices();
+      const legal = policyActions(evalEnv, agent);
       if (tieSamples.length < 5000) tieSamples.push({ obs, legal: [...legal] });
       const a = agent.actGreedy(obs, legal, () => evalRng.next(), evalTieBreak);
+      const replayLegal = path ? evalEnv.getLegalActionIndices() : undefined;
       path?.push(a);
       const r = evalEnv.step(a);
       done = r.done;
@@ -772,7 +785,7 @@ const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
         if (r.info.pelletsLeft === 0) wins += 1;
         if (r.info.captured) {
           captures += 1;
-          if (replay && path && isUnavoidableCapture(replay, gameSeed, path, legal)) unavoidableCaptures += 1;
+          if (replay && path && replayLegal && isUnavoidableCapture(replay, gameSeed, path, replayLegal)) unavoidableCaptures += 1;
         }
       }
     }

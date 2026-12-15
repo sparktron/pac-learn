@@ -15,8 +15,10 @@ export const inferTermReason = (
   pelletsLeft: number,
   stepCount: number,
   maxSteps: number,
+  captured = false,
 ): 'won' | 'timeout' | 'died' => {
   if (pelletsLeft === 0) return 'won';
+  if (captured) return 'died';
   if (stepCount >= maxSteps) return 'timeout';
   return 'died';
 };
