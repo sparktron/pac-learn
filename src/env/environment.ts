@@ -77,6 +77,9 @@ export interface EnvParams {
   ghostAIType: GhostAIType;
   ghostAITypes?: Partial<Record<number, GhostAIType>>;
   corridorExitFeature?: boolean;
+  /** Attach the guard's per-action escape values to observations as features
+   *  (ML_INDEPENDENCE_PLAN §1). Observation only; dynamics are unchanged. */
+  escapeFeatures?: boolean;
 }
 
 export interface GhostState { id: number; pos: { x: number; y: number }; aiType: GhostAIType; edibleTimer: number; releaseDelay: number; inBox: boolean; lastDir: Direction | null; pendingReverse: boolean; /** Targeting role 0=Blinky,1=Pinky,2=Inky,3=Clyde (A2). Undefined → id%4. */ personality?: number; }
@@ -562,6 +565,10 @@ export class PacmanEnvironment {
       }));
       const margins = graph.margins(pacPos, this.params.pacmanSpeed, threats);
       if (margins) observation.corridorExitMargins = margins;
+    }
+    if (this.params.escapeFeatures) {
+      observation.escapeActionFeatures = this.escapeGraph().actionFeatures(
+        this.world, pacPos, this.ghosts, this.pelletsLeft, this.isScatterPhase());
     }
     return observation;
   }

@@ -13,6 +13,9 @@ export interface Observation {
   wallMask: number;
   /** Signed ghost-versus-Pac-Man arrival margin at the next exit, by legal action. */
   corridorExitMargins?: readonly number[];
+  /** Escape-route values by action, flat `[action * 5 + k]` (see
+   *  `EscapeRoutes.actionFeatures`). Present only with `escapeFeatures`. */
+  escapeActionFeatures?: readonly number[];
   /** 0=up, 1=down, 2=left, 3=right, 4=no pellet reachable.
    *  Matches the DIRECTIONS action-space ordering so nearestPelletDir=k means "take action k". */
   nearestPelletDir: number;

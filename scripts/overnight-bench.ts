@@ -16,6 +16,8 @@
  *                          greedy evaluation only; training keeps routePlanner
  *                          (default: DEFAULT_TRAINING_PRESET.playPlanner)
  *   corridorExitFeature=<0|1> experimental tenth linear feature (default: 0)
+ *   escapeFeatures=<0|1>   five per-action escape-route linear features
+ *                          (ML_INDEPENDENCE_PLAN §1; default: 0)
  *
  * Q-learning options:
  *   alpha=<f>              learning rate (default: 0.1 tabular, 0.02 linear)
@@ -241,6 +243,12 @@ if (!['0', '1'].includes(corridorFlag) || (corridorFlag === '1' && algorithm !==
   process.exit(1);
 }
 const corridorExitFeature = corridorFlag === '1';
+const escapeFlag = arg('escapeFeatures', '0');
+if (!['0', '1'].includes(escapeFlag) || (escapeFlag === '1' && algorithm !== 'linear')) {
+  console.error('[abort] escapeFeatures must be 0 or 1 and requires algorithm=linear when enabled');
+  process.exit(1);
+}
+const escapeFeatures = escapeFlag === '1';
 const hyperDefaults = algorithm === 'linear' ? LINEAR_HYPER_DEFAULTS : TABULAR_HYPER_DEFAULTS;
 console.log(`[setup] using ${algorithm} Q-learning`);
 
@@ -407,6 +415,7 @@ env.setParams({
   illegalMoveMode: illegalMove,
   reward: preset,
   corridorExitFeature,
+  escapeFeatures,
 });
 const rng = new SeededRng(seed);
 initializeTrainingEpisode(env, seed, rng, endgameCurriculum);
@@ -422,7 +431,7 @@ if (algorithm === 'linear') {
     lambda: 0, // L2 regularization off by default
     targetSyncSteps,
     nStep,
-  }, corridorExitFeature, routeFlag === '1', routePlanner, playPlanner);
+  }, corridorExitFeature, routeFlag === '1', routePlanner, playPlanner, escapeFeatures);
 } else {
   agent = new QLearningAgent({
     alpha, gamma, epsilon, epsilonDecay, epsilonMin,
@@ -526,7 +535,7 @@ const writeSummary = (reason: string): void => {
   const mean   = (arr: number[]): number => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
   writeFileSync(summaryPath, JSON.stringify({
     reason,
-    config: { algorithm, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) },
+    config: { algorithm, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) },
     elapsedSec: (Date.now() - startedAt) / 1000,
     episodes,
     totalSteps,
@@ -734,7 +743,7 @@ const greedyTieFraction = (samples: Array<{ obs: Observation; legal: number[] }>
     multi += 1;
     let best = -Infinity, nBest = 0;
     for (const a of legal) {
-      const f = extractFeatures(obs, a as Action, agent.corridorExitFeature);
+      const f = extractFeatures(obs, a as Action, agent.corridorExitFeature, agent.escapeFeatures);
       let q = 0;
       for (let i = 0; i < agent.w.length; i += 1) q += agent.w[i] * f[i];
       if (q > best) { best = q; nBest = 1; } else if (q === best) { nBest += 1; }

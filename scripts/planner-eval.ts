@@ -30,10 +30,11 @@ if (!output || !policyPath || !(planner === 'none' || isRoutePlanner(planner)) |
   || !Number.isSafeInteger(games)) throw new Error('Expected OUT.json POLICY.json PLANNER SEED_BASE GAMES [SEED...]');
 const seeds = extra.length ? extra.map(Number) : Array.from({ length: games }, (_, i) => base + i);
 
-const env = new PacmanEnvironment();
-if (!supportsRouteGuard(env.params)) throw new Error('Unsupported environment');
-const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS);
 const file: SerializedLinearPolicy = JSON.parse(readFileSync(policyPath, 'utf8'));
+const env = new PacmanEnvironment();
+if (file.escapeFeatures) env.setParams({ escapeFeatures: true });
+if (!supportsRouteGuard(env.params)) throw new Error('Unsupported environment');
+const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, false, 'escape', null, file.escapeFeatures === true);
 if (file.algorithm !== 'linear-qlearning' || !agent.load(file, 2)) throw new Error('Incompatible policy ' + policyPath);
 
 const BUCKET_US = 10, BUCKETS = 2000;
