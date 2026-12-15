@@ -10,10 +10,13 @@ export function guardedTraining(env: PacmanEnvironment, agent: QLearningAgent | 
   return agent instanceof LinearQLearningAgent && agent.routeGuard && supportsRouteGuard(env.params);
 }
 
-/** Shared by exploration, greedy play and the Bellman target. */
-export function policyActions(env: PacmanEnvironment, agent: QLearningAgent | LinearQLearningAgent): Action[] {
-  return agent instanceof LinearQLearningAgent && agent.routeGuard
-    ? env.getRouteActions() : env.getLegalActionIndices();
+/** Candidate actions. 'train' (exploration and the Bellman target) uses the
+ *  agent's routePlanner; 'play' (greedy evaluation and watch) uses its
+ *  playPlanner when set. */
+export function policyActions(env: PacmanEnvironment, agent: QLearningAgent | LinearQLearningAgent,
+  purpose: 'train' | 'play' = 'train'): Action[] {
+  if (!(agent instanceof LinearQLearningAgent && agent.routeGuard)) return env.getLegalActionIndices();
+  return env.getRouteActions(purpose === 'play' ? agent.playPlanner ?? agent.routePlanner : agent.routePlanner);
 }
 
 export interface TrainingStats {
@@ -197,7 +200,7 @@ export class TrainingController {
       let done = false;
       while (!done) {
         const obs = env.observe();
-        const legal = policyActions(env, this.agent);
+        const legal = policyActions(env, this.agent, 'play');
         const action = this.agent.actGreedy(obs, legal, () => evalRng.next(), tieBreak);
         const res = env.step(action);
         done = res.done;

@@ -10,6 +10,11 @@
  *     linear:  linear approximation with continuous distance features (9 weights)
  *   tdClip=<f>             linear TD error cap (100 with route guard, otherwise 0 = off)
  *   routeGuard=<0|1>       linear route filter (default on with compatible settings)
+ *   routePlanner=<escape|verified|endgame|verified-endgame> refinement of the
+ *                          route filter (default: DEFAULT_TRAINING_PRESET.routePlanner)
+ *   playPlanner=<same|escape|verified|endgame|verified-endgame> planner for
+ *                          greedy evaluation only; training keeps routePlanner
+ *                          (default: DEFAULT_TRAINING_PRESET.playPlanner)
  *   corridorExitFeature=<0|1> experimental tenth linear feature (default: 0)
  *
  * Q-learning options:
@@ -108,6 +113,7 @@ import { inferTermReason, percentile } from '../src/rl/benchMetrics';
 import { REWARD_PRESETS, type RewardConfig } from '../src/rl/rewardPresets';
 import { DEFAULT_TRAINING_PRESET, initializeTrainingEpisode } from '../src/rl/trainingPreset';
 import { SeededRng } from '../src/engine/prng';
+import { isRoutePlanner } from '../src/env/survivalPlanner';
 import { DIRECTIONS, type Action } from '../src/engine/types';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
 
@@ -224,6 +230,11 @@ const routeFlag = arg('routeGuard', algorithm === 'linear' && DEFAULT_TRAINING_P
 if (!['0', '1'].includes(routeFlag) || (routeFlag === '1' && algorithm !== 'linear')) {
   throw new Error('routeGuard must be 0 or 1 and requires linear when enabled');
 }
+const routePlanner = arg('routePlanner', DEFAULT_TRAINING_PRESET.routePlanner);
+if (!isRoutePlanner(routePlanner)) throw new Error('routePlanner must be escape, verified, endgame or verified-endgame');
+const playPlannerArg = arg('playPlanner', DEFAULT_TRAINING_PRESET.playPlanner ?? 'same');
+if (playPlannerArg !== 'same' && !isRoutePlanner(playPlannerArg)) throw new Error('playPlanner must be same or a route planner');
+const playPlanner = playPlannerArg === 'same' ? null : playPlannerArg;
 const corridorFlag = arg('corridorExitFeature', '0');
 if (!['0', '1'].includes(corridorFlag) || (corridorFlag === '1' && algorithm !== 'linear')) {
   console.error('[abort] corridorExitFeature must be 0 or 1 and requires algorithm=linear when enabled');
@@ -411,7 +422,7 @@ if (algorithm === 'linear') {
     lambda: 0, // L2 regularization off by default
     targetSyncSteps,
     nStep,
-  }, corridorExitFeature, routeFlag === '1');
+  }, corridorExitFeature, routeFlag === '1', routePlanner, playPlanner);
 } else {
   agent = new QLearningAgent({
     alpha, gamma, epsilon, epsilonDecay, epsilonMin,
@@ -446,6 +457,8 @@ if (loadPath) {
     process.exit(1);
   }
   if (agent instanceof LinearQLearningAgent && args.has('routeGuard')) agent.routeGuard = routeFlag === '1';
+  if (agent instanceof LinearQLearningAgent && args.has('routePlanner')) agent.routePlanner = routePlanner;
+  if (agent instanceof LinearQLearningAgent && args.has('playPlanner')) agent.playPlanner = playPlanner;
   // BUG FIX: agent.load() replaces hyper with the saved policy's hyper, so CLI
   // overrides (eps/epsDecay/epsMin/alpha/gamma) were silently discarded. This
   // made run2-resume and run3-explore produce byte-identical evals despite
@@ -471,7 +484,9 @@ const routeGuard = guardedTraining(env, agent);
 const tdClip = num('tdClip', routeGuard ? DEFAULT_TRAINING_PRESET.guardedTdClip : 0);
 if (tdClip < 0 || (tdClip > 0 && algorithm !== 'linear')) throw new Error('tdClip must be nonnegative and requires linear');
 if (args.get('routeGuard') === '1' && !routeGuard) throw new Error('Unsupported routeGuard environment');
-console.log(`[init] routeGuard=${routeGuard} tdClip=${tdClip}`);
+const plannerName = routeGuard && agent instanceof LinearQLearningAgent ? agent.routePlanner : null;
+const playPlannerName = routeGuard && agent instanceof LinearQLearningAgent ? agent.playPlanner ?? agent.routePlanner : null;
+console.log(`[init] routeGuard=${routeGuard} routePlanner=${plannerName} playPlanner=${playPlannerName} tdClip=${tdClip}`);
 const trainer = new TrainingController(env, agent);
 trainer.setSeed(seed);
 
@@ -511,7 +526,7 @@ const writeSummary = (reason: string): void => {
   const mean   = (arr: number[]): number => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
   writeFileSync(summaryPath, JSON.stringify({
     reason,
-    config: { algorithm, routeGuard, tdClip, corridorExitFeature, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) },
+    config: { algorithm, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) },
     elapsedSec: (Date.now() - startedAt) / 1000,
     episodes,
     totalSteps,
@@ -771,7 +786,7 @@ const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
         pelletSentinelCount++;
         bucketSentinelCount[obs.pelletsRemainingBucket]++;
       }
-      const legal = policyActions(evalEnv, agent);
+      const legal = policyActions(evalEnv, agent, 'play');
       if (tieSamples.length < 5000) tieSamples.push({ obs, legal: [...legal] });
       const a = agent.actGreedy(obs, legal, () => evalRng.next(), evalTieBreak);
       const replayLegal = path ? evalEnv.getLegalActionIndices() : undefined;

@@ -69,7 +69,7 @@ export default function App(): JSX.Element {
   );
   const agent = useMemo(
     () => (algorithm === 'linear'
-      ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, DEFAULT_TRAINING_PRESET.routeGuard)
+      ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, DEFAULT_TRAINING_PRESET.routeGuard, DEFAULT_TRAINING_PRESET.routePlanner, DEFAULT_TRAINING_PRESET.playPlanner)
       : new QLearningAgent(TABULAR_HYPER_DEFAULTS)),
     [algorithm],
   );
@@ -172,7 +172,7 @@ export default function App(): JSX.Element {
   const incompatibilities = incompatibleLookahead(params);
   const lookaheadCompatible = incompatibilities.length === 0;
   const routeStatus = agent instanceof LinearQLearningAgent && agent.routeGuard
-    ? (supportsRouteGuard(params) ? ' · Route guard active' : ' · Route guard off for these settings')
+    ? (supportsRouteGuard(params) ? ` · Route guard active (train ${agent.routePlanner}, play ${agent.playPlanner ?? agent.routePlanner})` : ' · Route guard off for these settings')
     : '';
   const changeMode = (next: typeof mode) => {
     if (next === mode) return;
@@ -209,7 +209,7 @@ export default function App(): JSX.Element {
         }
         action = decision.selected;
       } else {
-        action = agent.actGreedy(env.observe(), policyActions(env, agent), () => watchRng.next());
+        action = agent.actGreedy(env.observe(), policyActions(env, agent, 'play'), () => watchRng.next());
       }
       const result = env.step(action);
       if (result.done) {
