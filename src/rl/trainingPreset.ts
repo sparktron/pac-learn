@@ -1,3 +1,4 @@
+import type { RoutePlanner } from '../env/survivalPlanner';
 import type { SeededRng } from '../engine/prng';
 import type { PacmanEnvironment } from '../env/environment';
 
@@ -6,6 +7,11 @@ export const DEFAULT_TRAINING_PRESET = {
   algorithm: 'linear',
   // Applied by the linear policy only. See the Dec 15 full-board study.
   routeGuard: true,
+  // Planner used while training (exploration and the Bellman target).
+  // 'escape' is the Dec 15 distance guard.
+  routePlanner: 'escape' as RoutePlanner,
+  // Planner for greedy play only (evaluation, GUI watch); null = routePlanner.
+  playPlanner: null as RoutePlanner | null,
   guardedTdClip: 100,
   rewardPreset: 'default',
   seed: 7,

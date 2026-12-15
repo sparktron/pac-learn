@@ -42,6 +42,7 @@
  * — only the bootstrap target is delayed.
  */
 
+import { isRoutePlanner, type RoutePlanner } from '../env/survivalPlanner';
 import { type Observation, PELLET_SEARCH_RADIUS } from '../env/observation';
 import { type Action, ACTIONS, DIRECTIONS, DIR_VEC, reverseAction } from '../engine/types';
 import type { GreedyTieBreak } from './qlearning';
@@ -74,6 +75,11 @@ export interface LinearQHyperParams {
 export interface SerializedLinearPolicy {
   algorithm: 'linear-qlearning';
   routeGuard?: boolean;
+  /** Absent in files written before the Dec 2026 planner study: 'escape'. */
+  routePlanner?: RoutePlanner;
+  /** Planner for greedy play when it differs from the training planner.
+   *  Absent: play uses `routePlanner`. */
+  playPlanner?: RoutePlanner;
   mazeId: string;
   timestamp: string;
   numGhostsEncoded: number;
@@ -245,9 +251,16 @@ export class LinearQLearningAgent {
   trainedNumGhosts: number | null = null;
 
   routeGuard: boolean;
+  /** Which route planner refines the guard; ignored when routeGuard is off. */
+  routePlanner: RoutePlanner;
+  /** Planner for greedy play (evaluation, watch); null = `routePlanner`. */
+  playPlanner: RoutePlanner | null;
 
-  constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false, private readonly defaultGuard = false) {
+  constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false, private readonly defaultGuard = false,
+    private readonly defaultPlanner: RoutePlanner = 'escape', private readonly defaultPlayPlanner: RoutePlanner | null = null) {
     this.routeGuard = defaultGuard;
+    this.routePlanner = defaultPlanner;
+    this.playPlanner = defaultPlayPlanner;
     this.w = new Float32Array(NUM_FEATURES + Number(corridorExitFeature));
     this.wTarget = new Float32Array(this.w.length);
     this.hyper = { ...hyper };
@@ -428,6 +441,8 @@ export class LinearQLearningAgent {
   reset(): void {
     // D5.1: zero-init (see constructor) for deterministic restarts.
     this.routeGuard = this.defaultGuard;
+    this.routePlanner = this.defaultPlanner;
+    this.playPlanner = this.defaultPlayPlanner;
     this.w.fill(0);
     this.wTarget.fill(0);
     this.stepsSinceSync = 0;
@@ -455,6 +470,8 @@ export class LinearQLearningAgent {
     return {
       algorithm: 'linear-qlearning',
       routeGuard: this.routeGuard,
+      routePlanner: this.routePlanner,
+      ...(this.playPlanner === null ? {} : { playPlanner: this.playPlanner }),
       mazeId,
       timestamp: new Date().toISOString(),
       numGhostsEncoded: this.trainedNumGhosts ?? numGhostsEncoded,
@@ -468,6 +485,8 @@ export class LinearQLearningAgent {
    *  metadata cannot be used by the current agent. */
   load(data: SerializedLinearPolicy, currentNumGhosts?: number): boolean {
     if ((data.routeGuard !== undefined && typeof data.routeGuard !== 'boolean')
+      || (data.routePlanner !== undefined && !isRoutePlanner(data.routePlanner))
+      || (data.playPlanner !== undefined && !isRoutePlanner(data.playPlanner))
       || data.version !== this.featureSchemaVersion
       || (currentNumGhosts !== undefined && data.numGhostsEncoded !== undefined
         && data.numGhostsEncoded !== currentNumGhosts)) return false;
@@ -496,6 +515,8 @@ export class LinearQLearningAgent {
     };
     // Earlier weight files and the frozen teacher used all legal actions.
     this.routeGuard = data.routeGuard ?? false;
+    this.routePlanner = data.routePlanner ?? 'escape';
+    this.playPlanner = data.playPlanner ?? null;
     this.loadedNumGhosts = data.numGhostsEncoded ?? null;
     this.trainedNumGhosts = data.numGhostsEncoded ?? null;
     this.w.set(weights);

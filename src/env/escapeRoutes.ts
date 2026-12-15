@@ -4,8 +4,10 @@ import { canPacmanEnter } from './pacmanTraversal';
 
 // Dec 15 full-board screen. Long routes during chase reduce trapping.
 // Using that horizon during scatter instead caused frequent timeouts.
-const CHASE = 18;
-const SCATTER = 6;
+export const CHASE_HORIZON = 18;
+export const SCATTER_HORIZON = 6;
+const CHASE = CHASE_HORIZON;
+const SCATTER = SCATTER_HORIZON;
 
 // Restrict the approximation to the tested maze, speeds and collision rules.
 export function supportsRouteGuard(p: EnvParams): boolean {
@@ -22,7 +24,8 @@ export function supportsRouteGuard(p: EnvParams): boolean {
 /** Estimate how far each exit leads before a possible interception. Only
  * current geometry and headings are used, with no samples of future RNG. */
 export class EscapeRoutes {
-  private readonly neighbors: number[][];
+  /** Pac-Man move graph: neighbors[tile][action] or -1. Read-only. */
+  readonly neighbors: number[][];
   private readonly cache = new Map<number, Uint8Array>();
   private readonly width: number;
 

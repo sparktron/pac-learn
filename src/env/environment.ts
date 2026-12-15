@@ -4,6 +4,7 @@ import { SeededRng } from '../engine/prng';
 import { MAZES } from '../mazes/mazes';
 import { DEFAULT_REWARD } from '../rl/rewardPresets';
 import { EscapeRoutes, supportsRouteGuard } from './escapeRoutes';
+import { routePlannerActions, type RoutePlanner, type RouteStats } from './survivalPlanner';
 import { CorridorExitGraph } from './corridorExit';
 import { canPacmanEnter } from './pacmanTraversal';
 import { encodeObservation, type Observation } from './observation';
@@ -203,6 +204,13 @@ export class PacmanEnvironment {
   // private thirdLastAction: number = -1;
   world: WorldState = { width: 0, height: 0, pellets: [], powerPellets: [], heatmap: [], isWall: () => true, isGhostHouse: () => false, verticalTunnel: false };
 
+  /** Primary Pac-Man step on which a pellet was last collected (episode-relative). */
+  lastPelletStep = 0;
+  /** Planner branches skip the observation encoder unless a caller reads obs. */
+  private lazyObservation = false;
+  /** Counters for the selective planner (decisions, searches, simulated steps). */
+  routeStats: RouteStats = { decisions: 0, searches: 0, nodes: 0 };
+
   /** Fork mutable episode state. With a planner seed, never consult the live RNG. */
   fork(plannerSeed?: number): PacmanEnvironment {
     const branch = new PacmanEnvironment();
@@ -219,6 +227,26 @@ export class PacmanEnvironment {
       pellets: this.world.pellets.map(row => row.slice()),
       powerPellets: this.world.powerPellets.map(row => row.slice()),
       heatmap: this.world.heatmap.map(row => row.slice()),
+    };
+    return branch;
+  }
+
+  /** Cheap fork for survival search: shares read-only params and, when no
+   * consumer needs it, the heatmap. Without a seed the branch copies this
+   * branch's RNG; callers start from a seeded branch, never the live game. */
+  plannerFork(plannerSeed?: number): PacmanEnvironment {
+    const branch = new PacmanEnvironment();
+    Object.assign(branch, this);
+    branch.rng = plannerSeed === undefined ? this.rng.copy() : new SeededRng(plannerSeed);
+    branch.lazyObservation = true;
+    branch.pacmen = this.pacmen.map(p => ({ ...p, pos: { ...p.pos } }));
+    branch.ghosts = this.ghosts.map(g => ({ ...g, pos: { ...g.pos } }));
+    const heatmapNeeded = this.heatmapEnabled || this.ghosts.some(g => g.aiType !== 'classic');
+    branch.world = {
+      ...this.world,
+      pellets: this.world.pellets.map(row => row.slice()),
+      powerPellets: this.world.powerPellets.map(row => row.slice()),
+      heatmap: heatmapNeeded ? this.world.heatmap.map(row => row.slice()) : this.world.heatmap,
     };
     return branch;
   }
@@ -373,6 +401,7 @@ export class PacmanEnvironment {
     this.pacLastDir = 'left';
     this.pacDesiredDir = 'left';
     this.lastAction = -1;
+    this.lastPelletStep = 0;
     // this.secondLastAction = -1;
     // this.thirdLastAction = -1;
     return this.observe();
@@ -433,19 +462,30 @@ export class PacmanEnvironment {
     return this.getLegalActions().map(directionToAction);
   }
 
-  /** Policy-only filter. Game rules and physical legal moves stay unchanged.
-   * When all paths look risky, keep every move tied for longest escape. */
-  getRouteActions(): Action[] {
-    const legal = this.getLegalActionIndices();
-    if (legal.length <= 1 || !supportsRouteGuard(this.params)) return legal;
+  /** Shared, read-only distance graph for the current maze. */
+  escapeGraph(): EscapeRoutes {
     let graph = escapeGraphs.get(this.maze);
     if (!graph) {
       graph = new EscapeRoutes(this.world);
       escapeGraphs.set(this.maze, graph);
     }
+    return graph;
+  }
+
+  /** Policy-only filter. Game rules and physical legal moves stay unchanged.
+   * When all paths look risky, keep every move tied for longest escape.
+   * `escape` is the Dec 15 distance guard. Later planners refine it with a
+   * selective simulated search that never reads the live RNG (see
+   * survivalPlanner.ts). */
+  getRouteActions(planner: RoutePlanner = 'escape'): Action[] {
+    const legal = this.getLegalActionIndices();
+    if (legal.length <= 1 || !supportsRouteGuard(this.params)) return legal;
+    const graph = this.escapeGraph();
     const depths = graph.depths(this.world, this.pacmen[0].pos, this.ghosts, this.pelletsLeft, this.isScatterPhase());
     const best = Math.max(...legal.map(a => depths[a]));
-    return legal.filter(a => depths[a] === best);
+    const allowed = legal.filter(a => depths[a] === best);
+    if (planner === 'escape') return allowed;
+    return routePlannerActions(this, planner, legal, allowed, best);
   }
 
   getLegalActions(): Direction[] {
@@ -556,6 +596,7 @@ export class PacmanEnvironment {
       const pelletReward = this.params.reward.pelletReward * this.pelletEscalation();
       this.world.pellets[y][x] = false;
       this.pelletsLeft -= 1;
+      if (pacman.id === 0) this.lastPelletStep = this.stepCount;
       if (contributesToTrainingReward) reward += pelletReward;
       pacman.score += pelletReward;
       pacman.lifetimeScore += pelletReward;
@@ -565,6 +606,7 @@ export class PacmanEnvironment {
       this.world.powerPellets[y][x] = false;
       this.pelletsLeft -= 1;
       this.powerPelletsLeft -= 1;
+      if (pacman.id === 0) this.lastPelletStep = this.stepCount;
       if (contributesToTrainingReward) reward += pelletReward;
       pacman.score += pelletReward;
       pacman.lifetimeScore += pelletReward;
@@ -655,12 +697,13 @@ export class PacmanEnvironment {
         this.params.reward.potentialShapingGamma,
         done,
       );
-      return {
-        obs: this.observe(),
-        reward,
-        done,
-        info: { score: pac.score, lifetimeScore: pac.lifetimeScore, pelletsLeft: this.pelletsLeft, step: this.stepCount, captured },
-      };
+      const info = { score: pac.score, lifetimeScore: pac.lifetimeScore, pelletsLeft: this.pelletsLeft, step: this.stepCount, captured };
+      if (this.lazyObservation) {
+        const result = { reward, done, info } as StepResult;
+        Object.defineProperty(result, 'obs', { get: () => this.observe(), enumerable: true });
+        return result;
+      }
+      return { obs: this.observe(), reward, done, info };
     };
     const finishWin = (): StepResult => {
       reward += this.params.reward.winBonus;
