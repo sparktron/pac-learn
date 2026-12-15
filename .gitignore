@@ -16,3 +16,7 @@ dist/
 # OS / editor noise
 .DS_Store
 *.local
+
+# Python bytecode
+__pycache__/
+*.pyc
