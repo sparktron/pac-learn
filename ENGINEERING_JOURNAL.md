@@ -3900,3 +3900,36 @@ exit code now means something.
 
 **Lesson.** A bare `wait` returns 0 however its background jobs ended. Wait on each PID, and
 check the artifact as well as the exit code.
+
+## 2026-12-16 — Sweep launchers fail loudly and pin Node 22
+
+**Change.** `run-sweep.sh`, `hyperparam-sweep.sh` and `algorithm-compare.sh`
+now source `scripts/lib/node22.sh`. A run counts as failed if it exits
+nonzero or writes no `summary.json`, and each script exits 1 if any run
+failed. Previously `run-sweep.sh` counted failures but exited 0, and the
+other two used `wait … || true`. `run-sweep.sh` deletes a run's old
+`summary.json` before launching it.
+
+**Old bugs found while testing.**
+
+- `hyperparam-sweep.sh` died silently partway through the results table
+  whenever a worker had zero wins. Under `pipefail`,
+  `grep "won" | wc -l` fails. Fixed with `grep -c … || true`.
+- `run-sweep.sh -j N` died before its summary. The polling loops ended in
+  `(( … )) && sleep`, which returns 1 when the test is false and trips
+  `set -e`. Fixed with `if … then sleep; fi`.
+
+**Validation.**
+
+- Passed:
+  - With only Node 12 available, all three scripts exit 1.
+  - With Node 12 first on PATH, they switch to Node 22.
+  - Failing workers (`durationMin=abc`) make `hyperparam-sweep.sh` and
+    `algorithm-compare.sh` exit 1. Short successful runs exit 0.
+  - A sequential `run-sweep` copy with one failing run reports 3/4 and
+    exits 1.
+- After the polling-loop fix, a short `run-sweep -j 4` copy exits 0 with
+  4/4 succeeded; with one failing run it reports 3/4 and exits 1.
+
+**Lesson.** Under `set -e`, a loop or function whose last command is
+`test && action` returns failure whenever the test is false.
