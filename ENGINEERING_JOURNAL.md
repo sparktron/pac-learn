@@ -3933,3 +3933,42 @@ other two used `wait … || true`. `run-sweep.sh` deletes a run's old
 
 **Lesson.** Under `set -e`, a loop or function whose last command is
 `test && action` returns failure whenever the test is false.
+
+## 2026-12-16 — CI and package engines move to Node 22.12+
+
+**Context.** The launchers now require Node 22 (`scripts/lib/node22.sh`,
+`.nvmrc`). CI still pinned Node 20, and `package.json` engines allowed
+`>=20.19.0`. So CI tested a Node the launchers refuse, and the declared
+floor didn't match the Node the evaluations ran on. Hypothesis: CI passes
+unchanged on Node 22, so the three can share one version source.
+
+**Change (`7007c19`).**
+
+- `.github/workflows/ci.yml`: setup-node reads `node-version-file: .nvmrc`
+  in place of `node-version: 20`.
+- `package.json` engines and the lockfile root entry: `>=20.19.0` became
+  `>=22.12.0`.
+- README's setup line: Node 22.12+.
+- The floor is 22.12, not a bare 22. Vite, vite-node and vitest declare
+  `^20.19.0 || ^22.12.0 || >=24.0.0`, so `>=22` would accept 22.0–22.11,
+  which the build tools reject.
+
+**Validation.**
+
+- The workflow YAML parses.
+- Both JSON files parse, and a dry-run `npm install` on Node 22.23.5
+  accepts the new floor.
+- Locally, the full suite and learning-smoke already pass on Node 22
+  (`faefbc1`).
+- CI run 49805447048 on `7007c19` is the first CI run on Node 22. It was
+  still running when this entry was written; its result goes in a later
+  correction if it fails. (Run 49805023590 on `4277ead` was cancelled by
+  the workflow's concurrency group when `7007c19` was pushed, not by a
+  failure.)
+
+**Decision.** `.nvmrc` is the single source for the Node version. CI and
+the launchers read it, and engines states the matching floor.
+
+**Lesson.** When a script pins a runtime, check every other place that
+names one: CI, engines and the README. Otherwise CI keeps passing on a
+version nobody runs.
