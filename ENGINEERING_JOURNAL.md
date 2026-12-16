@@ -3792,3 +3792,66 @@ evaluations `eval`, `eval174`, `eval-escape` and `eval-ve`; reports
   understates what the plain learner can do.
 - A feature that imitates the guard can make the guard redundant at play
   time and also conflict with it. Test both settings before promoting.
+
+## 2026-12-15 — Guard-free training confirmed non-inferior to arm E on an unopened panel
+
+**Context.** In the Gate 1 run, the no-feature control was trained without
+the escape guard. Played with `verified-endgame`, it cleared 4,995 of 5,000
+on 153M, against 4,990 for arm E, the production recipe. 153M is a
+development panel, so that result could not change anything.
+
+**Hypothesis (set before the run).** On the never-opened panel 175M, the
+guard-free control with `verified-endgame` is non-inferior to arm E: the
+lower bound of the paired 95% CI for the clear-rate difference is above
+−0.005. A stricter claim, "matches", needs the whole CI within ±0.005.
+
+**Configuration.**
+
+- Weights: guard-free `bench-out/indep/gate1/f0-<seed>`; arm E uses
+  `bench-out/planner/arms/C-<seed>`.
+- Seeds 31, 43, 59, 71 and 89, 1,000 games each.
+- `scripts/planner-panel.sh … verified-endgame 175000000 1000 2`.
+- Paired with `scripts/paired-arms-report.ts`: game-seed cluster bootstrap.
+
+**Result.**
+
+- Guard-free cleared 4,978/5,000 (15 captures, 7 timeouts).
+- Arm E cleared 4,969 (21 captures, 10 timeouts).
+- Paired Δ +.0018 [−.0020, +.0056]; 22 wins, 13 losses.
+- **Non-inferiority passes. Equivalence is not shown,** because the upper
+  bound is 0.0056: guard-free could be slightly better.
+- The whole edge is arm E's seed 89 (988 vs 996), already flagged as weak
+  under endgame routing. On seeds 31, 43 and 59 the arms cleared 996 each;
+  on seed 71 they cleared 993 and 994.
+
+**Failures and surprises.**
+
+- **The first launch failed silently.** In a background shell, `node`
+  resolved to `/usr/bin/node` v12. `vite-node` failed to parse, and the
+  driver's `wait` still exited 0. No games ran, and the panel was not
+  opened. The rerun set Node 22 explicitly. The only check that catches
+  this is counting the `merged.json` files.
+- **Little independence between training seeds.** Within each arm, three or
+  four seeds fail exactly the same four games. Under `verified-endgame`, the
+  planner settles most outcomes, so "5 seeds" overstates how many distinct
+  policies were tested. The game-seed bootstrap accounts for the shared
+  games but not for the weights being alike.
+
+**Decision.**
+
+- Treat guard-free training as an established base: it does not cost
+  production-level guarded play. The planner-independence tracks can train
+  without the guard and lose nothing at play time.
+- Leave all defaults alone. The difference is not significant, so the
+  AGENTS.md promotion rule ("better learning") does not apply. Arm E's
+  weights also win far more games during training (1,952 vs 74 wins).
+  That matters for the GUI's live trainer, which this evaluation does not
+  measure.
+- Panels 174M and 175M are now used. Open new ones from 176M onward.
+
+**Lesson.**
+
+- When a background launcher uses `&`/`wait`, check its output files, not
+  its exit code.
+- Under a strong play-time planner, seed-level agreement between arms is
+  partly the planner's doing. To judge the weights, also report G0.

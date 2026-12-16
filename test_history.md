@@ -2246,3 +2246,41 @@ node ./node_modules/vite-node/dist/cli.mjs scripts/paired-arms-report.ts -- $O/r
 
 For the other rows, change the planner argument (`escape`, `verified-endgame`)
 or the panel (`174000000`), and the output directory to match.
+
+## 2026-12-15 — Guard-free training vs arm E on the unopened panel 175M
+
+Panel 175000000 had not been opened before this run. Both arms were played
+with `verified-endgame`, 1,000 games per training seed, two shards each,
+under contention (load average about 45). Guard-free is the Gate 1 control
+`f0`: linear, `routeGuard=0`, 250k steps, bench defaults. Arm E is the
+arm C weights (`bench-out/planner/arms/C-<seed>`).
+
+| Arm | 31 | 43 | 59 | 71 | 89 | Total (clears/captures/timeouts) | Mean left |
+|---|---:|---:|---:|---:|---:|---|---:|
+| arm E | 996/3/1 | 996/3/1 | 996/3/1 | 993/4/3 | 988/8/4 | 4969/21/10 | 0.394 |
+| guard-free f0 | 996/3/1 | 996/3/1 | 996/3/1 | 994/3/3 | 996/3/1 | 4978/15/7 | 0.253 |
+
+Paired against arm E (game-seed cluster bootstrap): 22 wins, 13 losses,
+Δ +.0018 [−.0020, +.0056]. Both margins were set before the run:
+
+- non-inferiority (lower bound > −0.005): **passes**;
+- equivalence (CI within ±0.005): **not shown**, because the upper bound is
+  0.0056.
+
+Failure sets are identical across training seeds within each arm. Arm E
+seeds 31, 43 and 59 all fail games 663, 910, 978 and 986. Guard-free seeds
+31, 43, 59 and 89 all fail games 97, 479, 663 and 978. With
+`verified-endgame`, the planner settles most outcomes, so the effective
+number of distinct policies is smaller than five. Artifacts:
+`bench-out/indep/gate1/eval175-ve/{E,f0}-<seed>`, report
+`bench-out/indep/gate1/report-175M-ve-vs-E.md`.
+
+```sh
+O=bench-out/indep/gate1
+for s in 31 43 59 71 89; do
+  scripts/planner-panel.sh $O/eval175-ve/f0-$s $O/f0-$s/policy-latest.json verified-endgame 175000000 1000 2
+  scripts/planner-panel.sh $O/eval175-ve/E-$s bench-out/planner/arms/C-$s/policy-latest.json verified-endgame 175000000 1000 2
+done
+node ./node_modules/vite-node/dist/cli.mjs scripts/paired-arms-report.ts -- $O/report-175M-ve-vs-E.md 31,43,59,71,89 \
+  "armE=$O/eval175-ve/E-{s}:bench-out/planner/arms/C-{s}" "guardFree=$O/eval175-ve/f0-{s}:$O/f0-{s}"
+```
