@@ -3855,3 +3855,48 @@ lower bound of the paired 95% CI for the clear-rate difference is above
   its exit code.
 - Under a strong play-time planner, seed-level agreement between arms is
   partly the planner's doing. To judge the weights, also report G0.
+
+## 2026-12-15 — Evaluation launchers fail loudly and pin Node 22
+
+**Context.** The first 175M launch exited 0 with no games played. A
+background shell resolved `node` to `/usr/bin/node` v12, every shard died
+parsing `vite-node`, and `scripts/planner-panel.sh` used a bare `wait`,
+which discards the children's exit codes. Only a manual count of
+`merged.json` files caught it.
+
+**Hypothesis.** If the launchers check every child's status and validate
+the merge, a wrong Node, a missing policy or a short merge will exit
+nonzero before anyone reads the results.
+
+**Change.**
+
+- `scripts/lib/node22.sh`, sourced by the launchers:
+  - if `node` is not major 22, it prepends the newest `$NVM_DIR` v22 build;
+  - if there is none, it aborts.
+- `.nvmrc` pins 22. CI stays on Node 20, the `engines` floor.
+- `scripts/planner-panel.sh`:
+  - waits on each shard PID and sends shard stderr to the shard log;
+  - on failure, prints the log tail and refuses to merge;
+  - requires every shard file;
+  - checks that `merged.json` holds exactly the games SEED_BASE …
+    SEED_BASE+GAMES−1.
+  - It also deletes old `shard-*.json` and `merged.json` in OUT_DIR first,
+    so a rerun with fewer shards cannot merge stale files.
+- `scripts/planner-arms.sh`: the training and evaluation waits now fail the
+  script when any job fails.
+
+**Validation** (scratchpad runs, development panel 153M, 10 games):
+
+| Case | Exit code | Behaviour |
+|---|---:|---|
+| Only Node 12, no nvm | 1 | aborts with the Node version |
+| Node 12 first on PATH, nvm present | 0 | switches to v22.23.5; 10/10 games merged |
+| Missing policy file | 1 | both shard log tails printed; no merge |
+| Merge checker given 11 games, or a shifted base | 1 | |
+| `planner-arms.sh` with a training failure | 1 | |
+
+**Decision.** Use the guarded launchers for every evaluation. A launcher's
+exit code now means something.
+
+**Lesson.** A bare `wait` returns 0 however its background jobs ended. Wait on each PID, and
+check the artifact as well as the exit code.
