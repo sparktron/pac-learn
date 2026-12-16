@@ -1,7 +1,7 @@
 # 👾 AI Pac-Man Lab
 
 Browser-based Pac-Man + in-browser Q-learning training lab. No backend, no
-build-time dependencies beyond Node 20.19+.
+build-time dependencies beyond Node 22.12+ (pinned in `.nvmrc`).
 
 Engineering decisions, failed experiments, and lessons learned are recorded in
 [`ENGINEERING_JOURNAL.md`](ENGINEERING_JOURNAL.md). Detailed metrics remain in
