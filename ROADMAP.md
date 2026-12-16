@@ -25,11 +25,16 @@ Evidence is in `ENGINEERING_JOURNAL.md` and `test_history.md`, under
    - **Guarded play got worse** with the features: 4,706 vs 4,952 under the
      escape guard, mostly endgame timeouts. With `verified-endgame`
      the gap narrows to 0.3 points (4,980 vs 4,995).
-   - **Surprise.** The no-feature control, trained without the guard and
-     played with `verified-endgame`, cleared 4,995 on 153M. Arm E cleared
-     4,990; the paired difference is not significant. Before changing any
-     default, confirm on an unopened panel whether guard-free training
-     matches the production recipe.
+   - **Guard-free training is non-inferior to arm E (confirmed).** The
+     no-feature control, trained without the guard and played with
+     `verified-endgame`, cleared 4,995 vs 4,990 on 153M. On the unopened
+     panel 175M it cleared 4,978 vs 4,969: paired Δ +.0018
+     [−.0020, +.0056]. That passes the prespecified −0.005 non-inferiority
+     margin. Equivalence within ±0.005 is not shown, because the upper
+     bound is 0.0056. The edge is all from arm E's seed 89 (988 vs 996);
+     on the other four seeds the two arms are within one game. Defaults
+     stay as they are: the gain is not significant. Guard-free training
+     is still a valid base for the planner-independence tracks.
    - **Next on CPU:**
      - (a) Train the features with endgame routing (arm C recipe plus
        `escapeFeatures=1`) and recheck guarded play.

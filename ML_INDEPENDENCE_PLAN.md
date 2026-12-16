@@ -172,6 +172,11 @@ games. Clears out of 5,000:
   capture.
 - The features make *guarded* play worse, mostly through endgame stalls
   (timeouts). They stay off by default.
+- On the unopened panel 175M, the guard-free control played with
+  `verified-endgame` cleared 4,978 of 5,000; arm E cleared 4,969. Paired Δ
+  +.0018 [−.0020, +.0056]. That is non-inferior at a −0.005 margin. The
+  gain comes from arm E's weak seed 89 and is not significant. Training
+  with the guard is not needed for production-level guarded play.
 
 Details are in `ENGINEERING_JOURNAL.md` ("Gate 1") and `test_history.md`.
 
