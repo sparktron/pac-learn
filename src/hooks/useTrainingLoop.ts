@@ -95,9 +95,7 @@ export function useTrainingLoop({
   const startTraining = (reseed = true): void => {
     trainer.stop();
     if (reseed) trainer.setSeed(seed);
-    // N18: always sync the trainer's episodeSeed to the current seed so that
-    // evaluate() restores the env correctly even before the first episode ends.
-    trainer.setCurrentSeed(seed);
+    trainer.startEpisode(seed);
     // N7: pin the numGhosts the Q-table is trained against (idempotent on resume).
     agent.setTrainedNumGhosts(numGhosts);
     setIsTraining(true);
@@ -146,10 +144,12 @@ export function useTrainingLoop({
     lastSeedRef.current = seed;
     const wasTraining = isTrainingRef.current;
     if (wasTraining) trainer.stop();
-    env.reset(seed);
-    requestRender();
     if (wasTraining) startTrainingRef.current?.(seedChanged);
+    else trainer.startEpisode(seed);
+    requestRender();
   }, [env, trainer, mazeId, numGhosts, seed, requestRender]);
+
+  useEffect(() => () => trainer.stop(), [trainer]);
 
   // Space = toggle training. D7.1: go through the refs, not the first-render
   // closures, so pressing Space after changing seed uses the current value.

@@ -17,6 +17,9 @@
 #
 # Final output: <outRoot>/report.tsv — one row per run, importable into any spreadsheet.
 #
+# Runs on Node 22 (scripts/lib/node22.sh). A run counts as failed if it exits
+# nonzero or writes no summary.json; the sweep exits 1 if any run failed.
+#
 # Groups (56 runs total):
 #   A  baseline        — 4 presets, all defaults                              (4)
 #   B  ghost-count     — 4 presets × ghosts ∈ {1, 3, 4}                     (12)
@@ -35,6 +38,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+source "$SCRIPT_DIR/lib/node22.sh"
 BENCH="npx vite-node $SCRIPT_DIR/overnight-bench.ts --"
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 
@@ -79,6 +83,18 @@ START_TIME=$(date +%s)
 
 # ── helpers ──────────────────────────────────────────────────────────────────
 
+# Record one finished run: failed unless it exited 0 and wrote summary.json.
+record_result() {
+  local rc="$1" run_id="$2" out="$3" log="$4"
+  FINISHED=$((FINISHED + 1))
+  if [[ $rc -ne 0 || ! -s "$out/summary.json" ]]; then
+    FAILED=$((FAILED + 1))
+    printf '[FAILED] %s (exit %d%s); log: %s\n' "$run_id" "$rc" \
+      "$([[ -s "$out/summary.json" ]] || echo ', no summary.json')" "$log" >&2
+    tail -n 5 "$log" >&2 2>/dev/null || true
+  fi
+}
+
 append_report() {
   local group="$1" run_id="$2" out="$3"
   local summary="$out/summary.json"
@@ -115,8 +131,7 @@ reap_finished() {
       local rid="${JOB_RUN_ID[$pid]}"
       local grp="${JOB_GROUP[$pid]}"
       local out="${JOB_OUT[$pid]}"
-      FINISHED=$((FINISHED + 1))
-      [[ $rc -ne 0 ]] && FAILED=$((FAILED + 1))
+      record_result "$rc" "$rid" "$out" "$out/bench.log"
       append_report "$grp" "$rid" "$out"
       local score; score=$(jq -r '.meanScoreLast1000 // "?"' "$out/summary.json" 2>/dev/null || echo "?")
       local elapsed=$(( ($(date +%s) - START_TIME) / 60 ))
@@ -130,14 +145,14 @@ wait_for_slot() {
   # Block until a job slot is free.
   while (( ${#JOB_GROUP[@]} >= MAX_JOBS )); do
     reap_finished
-    (( ${#JOB_GROUP[@]} >= MAX_JOBS )) && sleep 0.5
+    if (( ${#JOB_GROUP[@]} >= MAX_JOBS )); then sleep 0.5; fi  # an `&&` sleep would return 1 and trip set -e
   done
 }
 
 wait_all() {
   while (( ${#JOB_GROUP[@]} > 0 )); do
     reap_finished
-    (( ${#JOB_GROUP[@]} > 0 )) && sleep 0.5
+    if (( ${#JOB_GROUP[@]} > 0 )); then sleep 0.5; fi
   done
 }
 
@@ -145,6 +160,7 @@ run() {
   local group="$1" run_id="$2"; shift 2
   local out="$ROOT/$group/$run_id"
   mkdir -p "$out"
+  rm -f "$out/summary.json"   # a stale summary must not pass for this run's
   local log="$out/bench.log"
 
   wait_for_slot
@@ -162,8 +178,7 @@ run() {
       evalEpisodes="$EVAL_EPS" snapshotEvery=0 "$@" 2>&1 | tee "$log"
     local rc=${PIPESTATUS[0]}
     set -e
-    FINISHED=$((FINISHED + 1))
-    [[ $rc -ne 0 ]] && FAILED=$((FAILED + 1))
+    record_result "$rc" "$run_id" "$out" "$log"
     append_report "$group" "$run_id" "$out"
   else
     # Parallel: background the job, redirect output to log.
@@ -335,3 +350,7 @@ done
 
 # ── finish ────────────────────────────────────────────────────────────────────
 print_summary
+if (( FAILED > 0 )); then
+  echo "[run-sweep] $FAILED of $FINISHED runs failed" >&2
+  exit 1
+fi

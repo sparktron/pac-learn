@@ -7,10 +7,11 @@ import type { TrainingSpeed } from '../hooks/useTrainingLoop';
 import { trainingSpeedOptions } from '../hooks/useTrainingLoop';
 import { MAZES } from '../mazes/mazes';
 import { REWARD_PRESETS as rewardPresets } from '../rl/rewardPresets';
+import type { TuningSlots, TuningKey } from '../tuningSlots';
 import { safeNum } from '../uiHelpers';
 
 export type Algorithm = 'tabular' | 'linear';
-type Mode = 'human' | 'ai';
+type Mode = 'human' | 'ai' | 'lookahead';
 type ViewMode = 'live' | 'heatmap' | 'qvalues';
 type ActiveTab = 'environment' | 'tuning' | 'runtime';
 
@@ -139,6 +140,7 @@ export interface ConfigurationPanelProps {
 
   // Environment tab
   mode: Mode;
+  watchStatus?: string;
   setMode: (m: Mode) => void;
   algorithm: Algorithm;
   changeAlgorithm: (a: Algorithm) => void;
@@ -152,10 +154,17 @@ export interface ConfigurationPanelProps {
   setGhostPersonality: (i: number, value: string) => void;
 
   // Tuning tab
+  initialEpsilon: number;
+  tuningSlots: TuningSlots;
+  tuningStatus: string;
+  onSaveTuning: (index: number) => void;
+  onLoadTuning: (index: number) => void;
+  onEditHyper: (key: TuningKey, value: number) => void;
   setRewardPreset: (p: string) => void;
   setReward: (key: keyof EnvParams['reward'], rawValue: string) => void;
   agent: QLearningAgent | LinearQLearningAgent;
-  requestRender: () => void;
+
+  onOpenCnnSmoke?: () => void;
 
   // Runtime tab
   trainingSpeed: TrainingSpeed;
@@ -183,9 +192,10 @@ export interface ConfigurationPanelProps {
 export function ConfigurationPanel(props: ConfigurationPanelProps): JSX.Element {
   const {
     rewardPreset, onSaveParams, activeTab, setActiveTab,
-    mode, setMode, algorithm, changeAlgorithm, params, setParams, changeNumGhosts,
+    mode, setMode, watchStatus, algorithm, changeAlgorithm, params, setParams, changeNumGhosts,
     ghostAIType, setGhostAIType, viewMode, setViewMode, setGhostPersonality,
-    setRewardPreset, setReward, agent, requestRender,
+    setRewardPreset, setReward, agent,
+    initialEpsilon, tuningSlots, tuningStatus, onSaveTuning, onLoadTuning, onEditHyper,
     trainingSpeed, updateTrainingSpeed, stepsPerFrame, setStepsPerFrame,
     renderEveryNSteps, setRenderEveryNSteps, seed, setSeed,
     onResetQ, onSavePolicy, onLoadPolicy,
@@ -236,9 +246,11 @@ export function ConfigurationPanel(props: ConfigurationPanelProps): JSX.Element 
                   <select id="cfg-mode" className="field-select" value={mode}
                     onChange={(e) => setMode(e.target.value as Mode)}>
                     <option value="human">Human</option>
-                    <option value="ai">AI controlled</option>
+                    <option value="ai">AI watch · current agent</option>
+                    <option value="lookahead">AI watch · 8-move lookahead</option>
                   </select>
                 </Field>
+                {watchStatus && <p className="watch-status" role="status">{watchStatus}</p>}
                 <Field label="Algorithm" htmlFor="cfg-algo">
                   <select id="cfg-algo" className="field-select" value={algorithm}
                     onChange={(e) => changeAlgorithm(e.target.value as Algorithm)}>
@@ -331,6 +343,18 @@ export function ConfigurationPanel(props: ConfigurationPanelProps): JSX.Element 
         {/* TUNING TAB (Rewards + Learning combined) */}
         {activeTab === 'tuning' && (
           <>
+            <div className="config-section">
+              <div className="section-heading">Custom tunings</div>
+              <p className="watch-status">Save rewards and learning settings, not learned weights. Reset restores starting epsilon ({initialEpsilon}).</p>
+              {tuningSlots.map((slot, index) => (
+                <div className="tuning-slot" key={index}>
+                  <span>Slot {index + 1} · {slot ? 'Saved' : 'Empty'}</span>
+                  <button className="btn btn-outline" onClick={() => onSaveTuning(index)} aria-label={`Save tuning ${index + 1}`}>{slot ? 'Overwrite' : 'Save'}</button>
+                  <button className="btn btn-outline" disabled={!slot} onClick={() => onLoadTuning(index)} aria-label={`Load tuning ${index + 1}`}>Load</button>
+                </div>
+              ))}
+              {tuningStatus && <p className="watch-status" role="status">{tuningStatus}</p>}
+            </div>
             {/* ── Rewards ───────────────────────────────── */}
             <div className="config-section">
               <div className="section-heading">Rewards</div>
@@ -403,22 +427,22 @@ export function ConfigurationPanel(props: ConfigurationPanelProps): JSX.Element 
                 <Field label="epsilon" unit="ε" htmlFor="cfg-eps">
                   <input id="cfg-eps" className="field-input" type="number"
                     value={agent.hyper.epsilon} min={0} max={1} step={0.01}
-                    onChange={(e) => { agent.setHyperparameter('epsilon', safeNum(e.target.value, agent.hyper.epsilon)); requestRender(); }} />
+                    onChange={(e) => onEditHyper('epsilon', safeNum(e.target.value, agent.hyper.epsilon))} />
                 </Field>
                 <Field label="epsilonDecay" htmlFor="cfg-epsd">
                   <input id="cfg-epsd" className="field-input" type="number"
                     value={agent.hyper.epsilonDecay} min={0.9} max={1} step={0.0001}
-                    onChange={(e) => { agent.setHyperparameter('epsilonDecay', safeNum(e.target.value, agent.hyper.epsilonDecay)); requestRender(); }} />
+                    onChange={(e) => onEditHyper('epsilonDecay', safeNum(e.target.value, agent.hyper.epsilonDecay))} />
                 </Field>
                 <Field label="alpha" unit="α" htmlFor="cfg-alpha">
                   <input id="cfg-alpha" className="field-input" type="number"
                     value={agent.hyper.alpha} min={0} max={1} step={0.01}
-                    onChange={(e) => { agent.setHyperparameter('alpha', safeNum(e.target.value, agent.hyper.alpha)); requestRender(); }} />
+                    onChange={(e) => onEditHyper('alpha', safeNum(e.target.value, agent.hyper.alpha))} />
                 </Field>
                 <Field label="gamma" unit="γ" htmlFor="cfg-gamma">
                   <input id="cfg-gamma" className="field-input" type="number"
                     value={agent.hyper.gamma} min={0} max={1} step={0.01}
-                    onChange={(e) => { agent.setHyperparameter('gamma', safeNum(e.target.value, agent.hyper.gamma)); requestRender(); }} />
+                    onChange={(e) => onEditHyper('gamma', safeNum(e.target.value, agent.hyper.gamma))} />
                 </Field>
                 <Field label="heatmapLearningRate" htmlFor="cfg-hlr">
                   <input id="cfg-hlr" className="field-input" type="number"
@@ -477,6 +501,9 @@ export function ConfigurationPanel(props: ConfigurationPanelProps): JSX.Element 
                   onChange={(e) => setSeed((prev) => safeNum(e.target.value, prev))} />
               </Field>
             </div>
+            {props.onOpenCnnSmoke && (
+              <button className="btn btn-outline" onClick={props.onOpenCnnSmoke}>Open CNN trainer smoke</button>
+            )}
           </div>
         )}
       </div>

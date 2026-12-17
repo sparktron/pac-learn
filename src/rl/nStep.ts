@@ -8,6 +8,7 @@ export interface NStepTransition {
   nextObs: Observation;
   done: boolean;
   nextLegalActions: Action[];
+  tdClip?: number;
 }
 
 /**

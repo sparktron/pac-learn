@@ -1,4 +1,5 @@
 import { DIR_VEC, wrapPosition, type Direction, type Vec2 } from '../engine/types';
+import { canPacmanEnter } from './pacmanTraversal';
 import type { WorldState } from './environment';
 
 export interface Observation {
@@ -10,6 +11,11 @@ export interface Observation {
   pacRegion: number;
   ghosts: Vec2[];
   wallMask: number;
+  /** Signed ghost-versus-Pac-Man arrival margin at the next exit, by legal action. */
+  corridorExitMargins?: readonly number[];
+  /** Escape-route values by action, flat `[action * 5 + k]` (see
+   *  `EscapeRoutes.actionFeatures`). Present only with `escapeFeatures`. */
+  escapeActionFeatures?: readonly number[];
   /** 0=up, 1=down, 2=left, 3=right, 4=no pellet reachable.
    *  Matches the DIRECTIONS action-space ordering so nearestPelletDir=k means "take action k". */
   nearestPelletDir: number;
@@ -196,7 +202,7 @@ const bfsNearestPellet = (world: WorldState, pac: Vec2): { dir: number; dist: nu
     // D4.7/A3: shared tunnel wrap. y wraps only on vertical-tunnel mazes; on the
     // rest y passes through and the bounds check below rejects out-of-range rows.
     const { x: nx, y: ny } = wrapPosition(w, h, pac.x + DIRS[i].dx, pac.y + DIRS[i].dy, world.verticalTunnel);
-    if (ny < 0 || ny >= h || world.isWall(nx, ny)) continue;
+    if (!canPacmanEnter(world, nx, ny)) continue;
     if (visited[key(nx, ny)]) continue;
     visited[key(nx, ny)] = 1;
     queue.push({ x: nx, y: ny, firstDir: i, depth: 1 });
@@ -209,13 +215,20 @@ const bfsNearestPellet = (world: WorldState, pac: Vec2): { dir: number; dist: nu
     }
     for (let i = 0; i < 4; i += 1) {
       const { x: nx, y: ny } = wrapPosition(w, h, cur.x + DIRS[i].dx, cur.y + DIRS[i].dy, world.verticalTunnel);
-      if (ny < 0 || ny >= h || world.isWall(nx, ny)) continue;
+      if (!canPacmanEnter(world, nx, ny)) continue;
       if (visited[key(nx, ny)]) continue;
       visited[key(nx, ny)] = 1;
       queue.push({ x: nx, y: ny, firstDir: cur.firstDir, depth: cur.depth + 1 });
     }
   }
   return { dir: 4, dist: PELLET_SEARCH_RADIUS + 1 };
+};
+
+const wrapOffset = (delta: number, size: number): number => {
+  if (size === 0) return delta;
+  if (delta > size / 2) return delta - size;
+  if (delta < -size / 2) return delta + size;
+  return delta;
 };
 
 /** Tunnel-aware direction quadrant: 0=up, 1=right, 2=down, 3=left. */
@@ -236,7 +249,7 @@ const ghostQuadrant = (dx: number, dy: number): number =>
  *   1 = approaching (velocity · ghost→pac > 0)
  *   2 = receding    (velocity · ghost→pac < 0)
  *
- * Uses tunnel-wrapped x-displacement so a ghost stepping through a side tunnel
+ * Uses tunnel-wrapped displacement so a ghost stepping through a side tunnel
  * is correctly classified as approaching when that's the shortest path.
  */
 export const encodeGhostHeading = (
@@ -244,12 +257,11 @@ export const encodeGhostHeading = (
   pac: Vec2,
   worldWidth: number,
   lastDir: Direction | null,
+  wrapHeight = 0,
 ): number => {
   if (!g || !lastDir) return 0;
-  let dx = pac.x - g.x;
-  if (dx > worldWidth / 2) dx -= worldWidth;
-  else if (dx < -worldWidth / 2) dx += worldWidth;
-  const dy = pac.y - g.y;
+  const dx = wrapOffset(pac.x - g.x, worldWidth);
+  const dy = wrapOffset(pac.y - g.y, wrapHeight);
   const v = DIR_VEC[lastDir];
   const dot = v.x * dx + v.y * dy;
   if (dot > 0) return 1;
@@ -257,12 +269,10 @@ export const encodeGhostHeading = (
   return 0;
 };
 
-export const encodeGhostZone = (g: Vec2 | undefined, pac: Vec2, worldWidth: number, edible = false): number => {
+export const encodeGhostZone = (g: Vec2 | undefined, pac: Vec2, worldWidth: number, edible = false, wrapHeight = 0): number => {
   if (!g) return 0;
-  let dx = g.x - pac.x;
-  if (dx > worldWidth / 2) dx -= worldWidth;
-  else if (dx < -worldWidth / 2) dx += worldWidth;
-  const dy = g.y - pac.y;
+  const dx = wrapOffset(g.x - pac.x, worldWidth);
+  const dy = wrapOffset(g.y - pac.y, wrapHeight);
   const dist = Math.abs(dx) + Math.abs(dy);
   const zone = dist <= 1 ? 1 : dist <= 5 ? 2 + ghostQuadrant(dx, dy) : 6 + ghostQuadrant(dx, dy);
   return (zone - 1) * 2 + (edible ? 1 : 0) + 1;
@@ -295,34 +305,34 @@ export const encodeObservation = (
   let mask = 0;
   CARD.forEach(({ dx, dy }, i) => {
     const { x: nx, y: ny } = wrapPosition(world.width, world.height, pac.x + dx, pac.y + dy, world.verticalTunnel);
-    if (ny < 0 || ny >= world.height || world.isWall(nx, ny)) mask |= (1 << i);
+    if (!canPacmanEnter(world, nx, ny)) mask |= (1 << i);
   });
 
   // Sort ghosts by tunnel-aware Manhattan distance; take nearest two.
-  const sorted = ghosts
+  const wrapHeight = world.verticalTunnel ? world.height : 0;
+  const relativeGhosts = ghosts
     .map((g, i) => {
-      let dx = g.x - pac.x;
-      if (dx > world.width / 2) dx -= world.width;
-      else if (dx < -world.width / 2) dx += world.width;
+      const dx = wrapOffset(g.x - pac.x, world.width);
+      const dy = wrapOffset(g.y - pac.y, wrapHeight);
       return {
         g,
         edible: edibleFlags[i] ?? false,
         lastDir: ghostsLastDir[i] ?? null,
         dx,
-        dy: g.y - pac.y,
-        dist: Math.abs(dx) + Math.abs(g.y - pac.y),
+        dy,
+        dist: Math.abs(dx) + Math.abs(dy),
       };
-    })
-    .sort((a, b) => a.dist - b.dist);
+    });
+  const sorted = [...relativeGhosts].sort((a, b) => a.dist - b.dist);
 
   const ghostCodes: [number, number] = [
-    encodeGhostZone(sorted[0]?.g, pac, world.width, sorted[0]?.edible ?? false),
-    encodeGhostZone(sorted[1]?.g, pac, world.width, sorted[1]?.edible ?? false),
+    encodeGhostZone(sorted[0]?.g, pac, world.width, sorted[0]?.edible ?? false, wrapHeight),
+    encodeGhostZone(sorted[1]?.g, pac, world.width, sorted[1]?.edible ?? false, wrapHeight),
   ];
 
   const ghostHeadings: [number, number] = [
-    encodeGhostHeading(sorted[0]?.g, pac, world.width, sorted[0]?.lastDir ?? null),
-    encodeGhostHeading(sorted[1]?.g, pac, world.width, sorted[1]?.lastDir ?? null),
+    encodeGhostHeading(sorted[0]?.g, pac, world.width, sorted[0]?.lastDir ?? null, wrapHeight),
+    encodeGhostHeading(sorted[1]?.g, pac, world.width, sorted[1]?.lastDir ?? null, wrapHeight),
   ];
 
   const ghostsEdible = edibleFlags.some(Boolean);
@@ -356,12 +366,7 @@ export const encodeObservation = (
     nearestPelletDist: pellet.dist,
     nearestGhostDists,
     nearestGhostRel,
-    ghostRel: ghosts.map((g) => {
-      let dx = g.x - pac.x;
-      if (dx > world.width / 2) dx -= world.width;
-      else if (dx < -world.width / 2) dx += world.width;
-      return { dx: clamp(dx, -3, 3), dy: clamp(g.y - pac.y, -3, 3) };
-    }),
+    ghostRel: relativeGhosts.map(({ dx, dy }) => ({ dx: clamp(dx, -3, 3), dy: clamp(dy, -3, 3) })),
     ghostsEdible,
     ghostCodes,
     ghostHeadings,

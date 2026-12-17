@@ -2,6 +2,11 @@ import { chooseGhostMove, GhostAIType } from '../ghosts/ghostAi';
 import { DIR_VEC, DIRECTIONS, Direction, Action, actionToDirection, directionToAction, reverseAction, Vec2, wrapPosition } from '../engine/types';
 import { SeededRng } from '../engine/prng';
 import { MAZES } from '../mazes/mazes';
+import { DEFAULT_REWARD } from '../rl/rewardPresets';
+import { EscapeRoutes, supportsRouteGuard } from './escapeRoutes';
+import { routePlannerActions, type RoutePlanner, type RouteStats } from './survivalPlanner';
+import { CorridorExitGraph } from './corridorExit';
+import { canPacmanEnter } from './pacmanTraversal';
 import { encodeObservation, type Observation } from './observation';
 
 export interface EnvParams {
@@ -69,6 +74,12 @@ export interface EnvParams {
    * baseline-identical.
    */
   ghostPersonalities: (number | undefined)[];
+  ghostAIType: GhostAIType;
+  ghostAITypes?: Partial<Record<number, GhostAIType>>;
+  corridorExitFeature?: boolean;
+  /** Attach the guard's per-action escape values to observations as features
+   *  (ML_INDEPENDENCE_PLAN §1). Observation only; dynamics are unchanged. */
+  escapeFeatures?: boolean;
 }
 
 export interface GhostState { id: number; pos: { x: number; y: number }; aiType: GhostAIType; edibleTimer: number; releaseDelay: number; inBox: boolean; lastDir: Direction | null; pendingReverse: boolean; /** Targeting role 0=Blinky,1=Pinky,2=Inky,3=Clyde (A2). Undefined → id%4. */ personality?: number; }
@@ -88,9 +99,9 @@ export interface WorldState {
   verticalTunnel?: boolean;
 }
 
-export interface StepResult { obs: Observation; reward: number; done: boolean; info: { score: number; lifetimeScore: number; pelletsLeft: number; step: number }; }
+export interface StepResult { obs: Observation; reward: number; done: boolean; info: { score: number; lifetimeScore: number; pelletsLeft: number; step: number; captured: boolean }; }
 
-const defaultParams: EnvParams = {
+export const defaultParams: EnvParams = {
   mazeId: 'pacman-classic', pelletDensity: 1, pacRegionGrid: 1, numGhosts: 2, ghostSpeed: 0.95, pacmanSpeed: 1,
   enablePowerPellets: true, powerPelletDuration: 20, captureRules: 'tile', maxEpisodeSteps: 1000,
   // Default reward shaping is win-seeking:
@@ -101,13 +112,14 @@ const defaultParams: EnvParams = {
   //   • survivalReward 0 (was 0.02) — survival reward incentivized loitering, not winning
   //   • pelletReward grows as pellets are cleared (handled in step()): late pellets are worth 10×
   //     the base reward, motivating the agent to chase the last few pellets near ghost-clustered zones
-  reward: { pelletReward: 5, powerPelletReward: 20, deathPenalty: -50, stepPenalty: -0.1, survivalReward: 0, ghostEatReward: 30, winBonus: 1000, pelletEscalationMax: 10, potentialShapingScale: 0, potentialShapingGamma: 0.997, reversePenalty: -2 },
+  reward: DEFAULT_REWARD,
   heatmapDecayRate: 0.997, heatmapLearningRate: 0.03, illegalMoveMode: 'stay', numPacmen: 1,
   ghostReleaseInterval: 60,
   // Classic Pac-Man alternates 7s chase / 5s scatter at ~60 steps/sec.
   chaseDuration: 420, scatterDuration: 300,
   elroyEnabled: false,
   ghostPersonalities: [],
+  ghostAIType: 'classic',
 };
 
 /**
@@ -152,6 +164,9 @@ export const potentialShapingReward = (
 ): number => gamma * pelletProgressPotential(nextPellets, totalPellets, scale, done)
   - pelletProgressPotential(previousPellets, totalPellets, scale, false);
 
+const escapeGraphs = new WeakMap<object, EscapeRoutes>();
+const corridorGraphs = new WeakMap<object, CorridorExitGraph>();
+
 export class PacmanEnvironment {
   params: EnvParams = structuredClone(defaultParams);
   private rng = new SeededRng(42);
@@ -192,12 +207,66 @@ export class PacmanEnvironment {
   // private thirdLastAction: number = -1;
   world: WorldState = { width: 0, height: 0, pellets: [], powerPellets: [], heatmap: [], isWall: () => true, isGhostHouse: () => false, verticalTunnel: false };
 
+  /** Primary Pac-Man step on which a pellet was last collected (episode-relative). */
+  lastPelletStep = 0;
+  /** Planner branches skip the observation encoder unless a caller reads obs. */
+  private lazyObservation = false;
+  /** Counters for the selective planner (decisions, searches, simulated steps). */
+  routeStats: RouteStats = { decisions: 0, searches: 0, nodes: 0 };
+
+  /** Fork mutable episode state. With a planner seed, never consult the live RNG. */
+  fork(plannerSeed?: number): PacmanEnvironment {
+    const branch = new PacmanEnvironment();
+    // Scalar counters, timers and directions are values. The maze and the
+    // topology closures from reset are read-only throughout an episode.
+    Object.assign(branch, this);
+    branch.rng = plannerSeed === undefined ? this.rng.copy() : new SeededRng(plannerSeed);
+    branch.params = structuredClone(this.params);
+    branch.pacmen = this.pacmen.map(p => ({ ...p, pos: { ...p.pos } }));
+    branch.ghosts = this.ghosts.map(g => ({ ...g, pos: { ...g.pos } }));
+    branch.world = {
+      ...this.world,
+      ghostHouseExit: this.world.ghostHouseExit && { ...this.world.ghostHouseExit },
+      pellets: this.world.pellets.map(row => row.slice()),
+      powerPellets: this.world.powerPellets.map(row => row.slice()),
+      heatmap: this.world.heatmap.map(row => row.slice()),
+    };
+    return branch;
+  }
+
+  /** Cheap fork for survival search: shares read-only params and, when no
+   * consumer needs it, the heatmap. Without a seed the branch copies this
+   * branch's RNG; callers start from a seeded branch, never the live game. */
+  plannerFork(plannerSeed?: number): PacmanEnvironment {
+    const branch = new PacmanEnvironment();
+    Object.assign(branch, this);
+    branch.rng = plannerSeed === undefined ? this.rng.copy() : new SeededRng(plannerSeed);
+    branch.lazyObservation = true;
+    branch.pacmen = this.pacmen.map(p => ({ ...p, pos: { ...p.pos } }));
+    branch.ghosts = this.ghosts.map(g => ({ ...g, pos: { ...g.pos } }));
+    const heatmapNeeded = this.heatmapEnabled || this.ghosts.some(g => g.aiType !== 'classic');
+    branch.world = {
+      ...this.world,
+      pellets: this.world.pellets.map(row => row.slice()),
+      powerPellets: this.world.powerPellets.map(row => row.slice()),
+      heatmap: heatmapNeeded ? this.world.heatmap.map(row => row.slice()) : this.world.heatmap,
+    };
+    return branch;
+  }
+
   setParams(params: Partial<EnvParams>): void {
     this.params = { ...this.params, ...params, reward: { ...this.params.reward, ...(params.reward ?? {}) } };
+    if ('ghostAIType' in params || 'ghostAITypes' in params) {
+      for (const ghost of this.ghosts) ghost.aiType = this.ghostAIFor(ghost.id);
+    }
   }
 
   setGhostType(index: number, type: GhostAIType): void {
-    if (this.ghosts[index]) this.ghosts[index].aiType = type;
+    this.setParams({ ghostAITypes: { ...this.params.ghostAITypes, [index]: type } });
+  }
+
+  private ghostAIFor(index: number): GhostAIType {
+    return this.params.ghostAITypes?.[index] ?? this.params.ghostAIType;
   }
 
   /**
@@ -315,7 +384,7 @@ export class PacmanEnvironment {
     this.ghosts = Array.from({ length: this.params.numGhosts }, (_, i) => ({
       id: i,
       pos: { ...this.maze.ghostStarts[i % this.maze.ghostStarts.length] },
-      aiType: 'classic',
+      aiType: this.ghostAIFor(i),
       edibleTimer: 0,
       inBox: hasGhostHouse,
       releaseDelay: i * this.params.ghostReleaseInterval,
@@ -335,6 +404,7 @@ export class PacmanEnvironment {
     this.pacLastDir = 'left';
     this.pacDesiredDir = 'left';
     this.lastAction = -1;
+    this.lastPelletStep = 0;
     // this.secondLastAction = -1;
     // this.thirdLastAction = -1;
     return this.observe();
@@ -383,9 +453,9 @@ export class PacmanEnvironment {
     return wrapPosition(this.world.width, this.world.height, pos.x + DIR_VEC[d].x, pos.y + DIR_VEC[d].y, this.world.verticalTunnel);
   }
 
-  private canMove(pos: { x: number; y: number }, d: Direction, avoidGhostHouse = false): boolean {
+  private canMove(pos: { x: number; y: number }, d: Direction): boolean {
     const next = this.nextPosition(pos, d);
-    return !this.world.isWall(next.x, next.y) && !(avoidGhostHouse && this.world.isGhostHouse(next.x, next.y));
+    return canPacmanEnter(this.world, next.x, next.y);
   }
 
   /** Legal moves as branded action indices — the form the RL agents consume.
@@ -395,9 +465,35 @@ export class PacmanEnvironment {
     return this.getLegalActions().map(directionToAction);
   }
 
+  /** Shared, read-only distance graph for the current maze. */
+  escapeGraph(): EscapeRoutes {
+    let graph = escapeGraphs.get(this.maze);
+    if (!graph) {
+      graph = new EscapeRoutes(this.world);
+      escapeGraphs.set(this.maze, graph);
+    }
+    return graph;
+  }
+
+  /** Policy-only filter. Game rules and physical legal moves stay unchanged.
+   * When all paths look risky, keep every move tied for longest escape.
+   * `escape` is the Dec 15 distance guard. Later planners refine it with a
+   * selective simulated search that never reads the live RNG (see
+   * survivalPlanner.ts). */
+  getRouteActions(planner: RoutePlanner = 'escape'): Action[] {
+    const legal = this.getLegalActionIndices();
+    if (legal.length <= 1 || !supportsRouteGuard(this.params)) return legal;
+    const graph = this.escapeGraph();
+    const depths = graph.depths(this.world, this.pacmen[0].pos, this.ghosts, this.pelletsLeft, this.isScatterPhase());
+    const best = Math.max(...legal.map(a => depths[a]));
+    const allowed = legal.filter(a => depths[a] === best);
+    if (planner === 'escape') return allowed;
+    return routePlannerActions(this, planner, legal, allowed, best);
+  }
+
   getLegalActions(): Direction[] {
     const p = this.pacmen[0];
-    return DIRECTIONS.filter((d) => this.canMove(p.pos, d, true));
+    return DIRECTIONS.filter((d) => this.canMove(p.pos, d));
     // Anti-oscillation hard filter removed: between lastAction in the
     // observation key, the reversePenalty reward, and the ghost-heading
     // observation feature, the agent now has enough signal to learn to
@@ -444,7 +540,7 @@ export class PacmanEnvironment {
     // agent would see a phantom threat it can walk straight through. No effect on
     // classic-maze training: those ghosts start inBox and aren't yet released.
     const activeGhosts = this.ghosts.filter((g) => !g.inBox && g.releaseDelay <= 0);
-    return encodeObservation(
+    const observation = encodeObservation(
       this.world,
       pacPos,
       activeGhosts.map((g) => g.pos),
@@ -456,6 +552,25 @@ export class PacmanEnvironment {
       activeGhosts.map((g) => g.lastDir),
       this.params.pacRegionGrid,
     );
+    if (this.params.corridorExitFeature) {
+      let graph = corridorGraphs.get(this.maze);
+      if (!graph) {
+        graph = new CorridorExitGraph(this.world);
+        corridorGraphs.set(this.maze, graph);
+      }
+      const threats = activeGhosts.filter((ghost) => ghost.edibleTimer === 0).map((ghost) => ({
+        pos: ghost.pos,
+        speed: cruiseElroySpeed(this.params.ghostSpeed, this.pelletsLeft, this.totalPellets,
+          this.params.elroyEnabled, (ghost.personality ?? ghost.id % 4) === 0),
+      }));
+      const margins = graph.margins(pacPos, this.params.pacmanSpeed, threats);
+      if (margins) observation.corridorExitMargins = margins;
+    }
+    if (this.params.escapeFeatures) {
+      observation.escapeActionFeatures = this.escapeGraph().actionFeatures(
+        this.world, pacPos, this.ghosts, this.pelletsLeft, this.isScatterPhase());
+    }
+    return observation;
   }
 
 
@@ -488,6 +603,7 @@ export class PacmanEnvironment {
       const pelletReward = this.params.reward.pelletReward * this.pelletEscalation();
       this.world.pellets[y][x] = false;
       this.pelletsLeft -= 1;
+      if (pacman.id === 0) this.lastPelletStep = this.stepCount;
       if (contributesToTrainingReward) reward += pelletReward;
       pacman.score += pelletReward;
       pacman.lifetimeScore += pelletReward;
@@ -497,6 +613,7 @@ export class PacmanEnvironment {
       this.world.powerPellets[y][x] = false;
       this.pelletsLeft -= 1;
       this.powerPelletsLeft -= 1;
+      if (pacman.id === 0) this.lastPelletStep = this.stepCount;
       if (contributesToTrainingReward) reward += pelletReward;
       pacman.score += pelletReward;
       pacman.lifetimeScore += pelletReward;
@@ -578,7 +695,7 @@ export class PacmanEnvironment {
       heatmap[pac.pos.y][pac.pos.x] += this.params.heatmapLearningRate;
     }
 
-    const finish = (done: boolean): StepResult => {
+    const finish = (done: boolean, captured = false): StepResult => {
       reward += potentialShapingReward(
         potentialPelletsBefore,
         this.pelletsLeft,
@@ -587,12 +704,13 @@ export class PacmanEnvironment {
         this.params.reward.potentialShapingGamma,
         done,
       );
-      return {
-        obs: this.observe(),
-        reward,
-        done,
-        info: { score: pac.score, lifetimeScore: pac.lifetimeScore, pelletsLeft: this.pelletsLeft, step: this.stepCount },
-      };
+      const info = { score: pac.score, lifetimeScore: pac.lifetimeScore, pelletsLeft: this.pelletsLeft, step: this.stepCount, captured };
+      if (this.lazyObservation) {
+        const result = { reward, done, info } as StepResult;
+        Object.defineProperty(result, 'obs', { get: () => this.observe(), enumerable: true });
+        return result;
+      }
+      return { obs: this.observe(), reward, done, info };
     };
     const finishWin = (): StepResult => {
       reward += this.params.reward.winBonus;
@@ -658,7 +776,7 @@ export class PacmanEnvironment {
     // movementIterations handles fractional speed; don't clamp to 1 or slow speeds have no effect.
     const pacPrevPositions = new Map<number, Vec2>();
     const pacIterations = this.movementIterations(this.params.pacmanSpeed);
-    if (pacIterations === 0 && resolvePacmanCollisions(pac)) return finish(true);
+    if (pacIterations === 0 && resolvePacmanCollisions(pac)) return finish(true, true);
     for (let m = 0; m < pacIterations; m += 1) {
       pacPrevPositions.set(pac.id, { ...pac.pos });
       if (this.getLegalActions().includes(desired)) {
@@ -679,7 +797,7 @@ export class PacmanEnvironment {
       // On intermediate high-speed tiles, resolve immediately before Pac-Man
       // can skip through an occupied tile. Defer the final tile until ghost
       // movement so the established one-tile swap/cross-over semantics remain.
-      if (m < pacIterations - 1 && resolvePacmanCollisions(pac)) return finish(true);
+      if (m < pacIterations - 1 && resolvePacmanCollisions(pac)) return finish(true, true);
     }
 
     // Extra Pac-Men move one tile per step and collect independently. Their
@@ -687,7 +805,7 @@ export class PacmanEnvironment {
     for (let i = 1; i < this.pacmen.length; i += 1) {
       const extraPac = this.pacmen[i];
       pacPrevPositions.set(extraPac.id, { ...extraPac.pos });
-      const legal = DIRECTIONS.filter((d) => this.canMove(extraPac.pos, d, true));
+      const legal = DIRECTIONS.filter((d) => this.canMove(extraPac.pos, d));
       if (legal.length) this.moveEntity(extraPac.pos, legal[this.rng.int(legal.length)]);
       this.collectPelletAt(extraPac, false);
       if (this.pelletsLeft <= 0) return finishWin();
@@ -725,7 +843,7 @@ export class PacmanEnvironment {
         let ghostEaten = false;
         for (const pacman of this.pacmen) {
           const collision = resolveCollision(pacman, ghost, pacPrevPositions.get(pacman.id), ghostPrev);
-          if (collision.primaryDied) return finish(true);
+          if (collision.primaryDied) return finish(true, true);
           if (collision.ghostEaten) {
             ghostEaten = true;
             break;
@@ -744,7 +862,7 @@ export class PacmanEnvironment {
     // this tick without movement. Already-defeated secondary Pac-Men are
     // ignored, so this cannot double-apply a penalty.
     for (const pacman of this.pacmen) {
-      if (resolvePacmanCollisions(pacman)) return finish(true);
+      if (resolvePacmanCollisions(pacman)) return finish(true, true);
     }
 
     // N3: the win path is now handled earlier (before ghost movement) so a

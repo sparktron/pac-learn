@@ -1,19 +1,23 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type EnvParams } from './env/environment';
+import { supportsRouteGuard } from './env/escapeRoutes';
 import { useGameEnv } from './hooks/useGameEnv';
 import { useTrainingLoop } from './hooks/useTrainingLoop';
 import { directionToAction, type Action } from './engine/types';
+import { FrozenLookaheadPlayer, incompatibleLookahead } from './rl/frozenPlayer';
 import { SeededRng } from './engine/prng';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { QLearningAgent, type SerializedPolicy } from './rl/qlearning';
 import { LinearQLearningAgent, type SerializedLinearPolicy } from './rl/linearQlearning';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from './rl/hyperDefaults';
-import { TrainingController } from './rl/trainingController';
+import { policyActions, TrainingController } from './rl/trainingController';
+import { DEFAULT_TRAINING_PRESET } from './rl/trainingPreset';
 import type { GhostAIType } from './ghosts/ghostAi';
 import { safeNum, safeLocalGet, safeLocalSet } from './uiHelpers';
 import { TelemetryPanel } from './components/TelemetryPanel';
 import { EnvironmentPanel } from './components/EnvironmentPanel';
 import { ConfigurationPanel, type Algorithm } from './components/ConfigurationPanel';
+import { readTuningSlots, TUNING_STORAGE_KEY, TUNING_KEYS, type Tuning, type TuningKey } from './tuningSlots';
 import { TopBar } from './components/TopBar';
 
 const VERSION = '1.2.1';
@@ -23,12 +27,10 @@ const CnnWebglBenchmarkPanel = import.meta.env.DEV
     return { default: module.CnnWebglBenchmarkPanel };
   })
   : null;
-const CnnTrainerSmokePanel = import.meta.env.DEV
-  ? lazy(async () => {
-    const module = await import('./components/CnnTrainerSmokePanel');
-    return { default: module.CnnTrainerSmokePanel };
-  })
-  : null;
+const CnnTrainerSmokePanel = lazy(async () => {
+  const module = await import('./components/CnnTrainerSmokePanel');
+  return { default: module.CnnTrainerSmokePanel };
+});
 
 // Hyperparameter defaults live in rl/hyperDefaults.ts and are shared with the
 // headless bench. D8: the linear agent gets its OWN defaults — the tabular-tuned
@@ -51,22 +53,29 @@ const CnnTrainerSmokePanel = import.meta.env.DEV
 export default function App(): JSX.Element {
   const showCnnWebglBenchmark = import.meta.env.DEV
     && new URLSearchParams(window.location.search).has('cnnWebglBenchmark');
-  const showCnnTrainerSmoke = import.meta.env.DEV
-    && new URLSearchParams(window.location.search).has('cnnTrainerSmoke');
+  const [showCnnTrainerSmoke, setShowCnnTrainerSmoke] = useState(
+    () => new URLSearchParams(window.location.search).has('cnnTrainerSmoke'),
+  );
   // Slice 1 (A5): env + editable params + live-apply now live in useGameEnv.
   const { env, params, setParams, rewardPreset, setRewardPreset } = useGameEnv();
   // D7.8: the algorithm selector chooses which agent backs training. Switching
   // rebuilds the agent (and trainer) — handled via changeAlgorithm so the old
   // training loop is stopped first.
   const [algorithm, setAlgorithm] = useState<Algorithm>(
-    () => (safeLocalGet('pac-learn-algorithm') === 'linear' ? 'linear' : 'tabular'),
+    () => {
+      const saved = safeLocalGet('pac-learn-algorithm');
+      return saved === 'linear' || saved === 'tabular' ? saved : DEFAULT_TRAINING_PRESET.algorithm;
+    },
   );
   const agent = useMemo(
     () => (algorithm === 'linear'
-      ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS)
+      ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, DEFAULT_TRAINING_PRESET.routeGuard, DEFAULT_TRAINING_PRESET.routePlanner, DEFAULT_TRAINING_PRESET.playPlanner)
       : new QLearningAgent(TABULAR_HYPER_DEFAULTS)),
     [algorithm],
   );
+  const [initialEpsilon, setInitialEpsilon] = useState(agent.hyper.epsilon);
+  const [tuningSlots, setTuningSlots] = useState(() => readTuningSlots(safeLocalGet(TUNING_STORAGE_KEY)));
+  const [tuningStatus, setTuningStatus] = useState('');
   const trainer = useMemo(() => new TrainingController(env, agent), [env, agent]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -78,10 +87,17 @@ export default function App(): JSX.Element {
   // Stable render-bump for the training loop (its structural-reset effect lists
   // requestRender as a dep — a fresh closure each render would churn it).
   const requestRender = useCallback(() => setTick((t) => t + 1), []);
-  const [seed, setSeed] = useState(7); // match the bench default seed for GUI/headless parity
+  const editHyper = (key: TuningKey, value: number) => {
+    agent.setHyperparameter(key, value);
+    if (key === 'epsilon') setInitialEpsilon(value);
+    requestRender();
+  };
+  const [seed, setSeed] = useState<number>(DEFAULT_TRAINING_PRESET.seed);
   const [viewMode, setViewMode] = useState<'live' | 'heatmap' | 'qvalues'>('live');
-  const [mode, setMode] = useState<'human' | 'ai'>('ai');
-  const [ghostAIType, setGhostAIType]   = useState<GhostAIType>('classic');
+  const [mode, setMode] = useState<'human' | 'ai' | 'lookahead'>('ai');
+  const setGhostAIType = (type: GhostAIType): void => setParams((p) => ({ ...p, ghostAIType: type }));
+  const [lastWatch, setLastWatch] = useState('');
+  const [greedyEval, setGreedyEval] = useState<{ trainer: TrainingController; params: EnvParams; captures: number; timeouts: number; wins: number; games: number; episode: number } | null>(null);
   const [timeRange, setTimeRange]       = useState<120 | 500 | 0>(120);
   const [activeTab, setActiveTab]       = useState<'environment' | 'tuning' | 'runtime'>(() => {
     const s = safeLocalGet('pac-learn-tab'); // D7.10: guarded — never throws on mount
@@ -143,9 +159,6 @@ export default function App(): JSX.Element {
 
   // Slice 3 (A5): the training loop (isTraining, speed presets, start/stop, the
   // Space toggle, and the structural-reset effect) lives in useTrainingLoop.
-  // Mounted here — after the env's renderer/heatmap effects — so the structural
-  // reset still runs before the ghost-AI re-apply below (env.reset rebuilds
-  // ghosts as 'classic'; the ghost-AI effect then restores the selected type).
   const {
     isTraining, startTraining, stopTraining, haltAndResetStats,
     trainingSpeed, updateTrainingSpeed,
@@ -156,59 +169,68 @@ export default function App(): JSX.Element {
     numGhosts: params.numGhosts, mazeId: params.mazeId, requestRender,
   });
 
-  // N11: re-apply ghost AI type only when something that affects the ghost
-  // roster changes (the user picks a new AI, ghosts get rebuilt by an env
-  // reset, or numGhosts changes). The old deps included `tick`, which fired
-  // this effect on every render frame for no benefit.
-  useEffect(() => {
-    env.ghosts.forEach((_, i) => env.setGhostType(i, ghostAIType));
-  }, [env, ghostAIType, params.numGhosts, params.mazeId, seed]);
+  const incompatibilities = incompatibleLookahead(params);
+  const lookaheadCompatible = incompatibilities.length === 0;
+  const routeStatus = agent instanceof LinearQLearningAgent && agent.routeGuard
+    ? (supportsRouteGuard(params) ? ` · Route guard active (train ${agent.routePlanner}, play ${agent.playPlanner ?? agent.routePlanner})` : ' · Route guard off for these settings')
+    : '';
+  const changeMode = (next: typeof mode) => {
+    if (next === mode) return;
+    stopTraining();
+    setLastWatch('');
+    setMode(next);
+  };
 
   // AI-watch loop (non-training). Use a per-loop seeded RNG (not Math.random
   // and not trainer's RNG — that would advance the training stream and break
-  // reproducibility). Use DIRECTIONS rather than the hard-coded literal so
-  // any future reorder doesn't silently scramble actions.
+  // reproducibility). The frozen player owns a separate planner stream.
   useEffect(() => {
-    if (mode !== 'ai' || isTraining) return;
+    if (mode === 'human' || isTraining || (mode === 'lookahead' && !lookaheadCompatible)) return;
     trainer.stop();
     const watchRng = new SeededRng(seed ^ 0xA1A1);
+    const frozen = mode === 'lookahead'
+      ? new FrozenLookaheadPlayer(seed ^ 0xE0A1, crypto.getRandomValues(new Uint32Array(1))[0])
+      : null;
+    // A resumed compatible watch starts on a fresh validated board.
+    if (frozen) env.reset(seed);
     let episodeCounter = 0;
+    let active = true;
     const id = setInterval(() => {
-      const obs = env.observe();
-      // D8: watch mode shows the GREEDY policy. agent.act() reads the live
-      // training ε (epsilonMin 0.20 + endgameEpsilon 0.25 by default), so
-      // without suppressing it the on-screen agent took ~1-in-4 random moves —
-      // in exactly the states where one wrong step is death — and could
-      // "rarely win" no matter how good the Q-table was. Zero ε around the
-      // call (same save/restore pattern as trainer.evaluate()) and use the
-      // agent's own validated tie-break: 'pellet' for the tabular agent, which
-      // beats a random walk over optimistic-init ties, but 'random' for the
-      // linear agent, where deterministic ties make the greedy rollout cycle
-      // (see LinearQLearningAgent.defaultEvalTieBreak). Watch mode must show
-      // the same policy the bench scores.
-      const savedEps = agent.hyper.epsilon;
-      const savedEndgameEps = agent.hyper.endgameEpsilon;
-      agent.hyper.epsilon = 0;
-      agent.hyper.endgameEpsilon = 0;
-      const action = agent.act(obs, env.getLegalActionIndices(), () => watchRng.next(), agent.defaultEvalTieBreak);
-      agent.hyper.epsilon = savedEps;
-      agent.hyper.endgameEpsilon = savedEndgameEps;
+      if (!active || trainer.isRunning) return;
+      let action: Action;
+      if (frozen) {
+        const start = performance.now();
+        const decision = frozen.decide(env);
+        if (decision.triggered && typeof performance.measure === 'function') {
+          // Bounded User Timing entries for profiling the actual watch path.
+          if (performance.getEntriesByName('lookahead-triggered').length >= 256)
+            performance.clearMeasures('lookahead-triggered');
+          performance.measure('lookahead-triggered', { start, end: performance.now() });
+        }
+        action = decision.selected;
+      } else {
+        action = agent.actGreedy(env.observe(), policyActions(env, agent, 'play'), () => watchRng.next());
+      }
       const result = env.step(action);
       if (result.done) {
+        // The next game starts immediately. Keep the previous outcome visible.
+        const { captured, pelletsLeft, step } = result.info;
+        const outcome = captured ? 'Captured' : pelletsLeft === 0 ? 'Board cleared' : 'Time limit';
+        setLastWatch(` · Last game: ${outcome} in ${step} moves (${pelletsLeft} left)`);
         // Re-seed each episode so a death doesn't replay the identical run.
         episodeCounter += 1;
         env.reset((seed * 1000 + episodeCounter) >>> 0);
       }
       setTick((t) => t + 1);
     }, 120);
-    return () => clearInterval(id);
-  }, [mode, isTraining, env, agent, trainer, seed]);
+    return () => { active = false; clearInterval(id); };
+  }, [mode, isTraining, env, agent, trainer, seed, lookaheadCompatible]);
 
   // Human keyboard
   const humanEpisodeRef = useRef(0);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (mode !== 'human') return;
+      if (mode !== 'human' || isTraining || trainer.isRunning) return;
       // Map arrow keys to actions via directionToAction (the single source of
       // truth) rather than hand-numbering — so a DIRECTIONS reorder can't
       // silently scramble the controls.
@@ -232,7 +254,7 @@ export default function App(): JSX.Element {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [env, mode, seed]);
+  }, [env, mode, seed, isTraining, trainer]);
 
   // N7: when the user types a new numGhosts, refuse the change if it would
   // contradict the Q-table's pinned trained-with value. This is what kept
@@ -249,10 +271,9 @@ export default function App(): JSX.Element {
       );
       if (!ok) return;
       haltAndResetStats();
+      setLastWatch('');
       agent.reset();
-      agent.setHyperparameter('epsilon', (algorithm === 'linear'
-        ? LINEAR_HYPER_DEFAULTS
-        : TABULAR_HYPER_DEFAULTS).epsilon);
+      agent.setHyperparameter('epsilon', initialEpsilon);
     }
     setParams((p) => ({ ...p, numGhosts: next }));
   };
@@ -263,6 +284,8 @@ export default function App(): JSX.Element {
   const changeAlgorithm = (next: Algorithm): void => {
     if (next === algorithm) return;
     haltAndResetStats();
+    setLastWatch('');
+    setInitialEpsilon((next === 'linear' ? LINEAR_HYPER_DEFAULTS : TABULAR_HYPER_DEFAULTS).epsilon);
     setAlgorithm(next);
   };
 
@@ -287,21 +310,55 @@ export default function App(): JSX.Element {
     downloadJson(`params-${Date.now()}.json`, { env: params, hyper: agent.hyper, seed, algorithm });
   };
 
+  const saveTuning = (index: number) => {
+    const tuning: Tuning = {
+      reward: { ...params.reward },
+      hyper: { alpha: agent.hyper.alpha, gamma: agent.hyper.gamma,
+        epsilon: initialEpsilon, epsilonDecay: agent.hyper.epsilonDecay },
+      heatmapLearningRate: params.heatmapLearningRate,
+      heatmapDecayRate: params.heatmapDecayRate,
+    };
+    const next = tuningSlots.map((slot, i) => i === index ? tuning : slot);
+    setTuningSlots(next);
+    try {
+      localStorage.setItem(TUNING_STORAGE_KEY, JSON.stringify(next));
+      setTuningStatus(`Saved tuning ${index + 1}.`);
+    } catch {
+      setTuningStatus(`Tuning ${index + 1} saved for this session only (browser storage unavailable).`);
+    }
+  };
+  const loadTuning = (index: number) => {
+    const tuning = tuningSlots[index];
+    if (!tuning) return;
+    stopTraining();
+    for (const key of TUNING_KEYS) editHyper(key, tuning.hyper[key]);
+    setParams(p => ({ ...p, reward: { ...tuning.reward },
+      heatmapLearningRate: tuning.heatmapLearningRate, heatmapDecayRate: tuning.heatmapDecayRate }));
+    setRewardPreset('custom');
+    setGreedyEval(null);
+    setTuningStatus(`Loaded tuning ${index + 1}. Training paused; learned weights unchanged.`);
+  };
+
   // Topbar Reset: halt training + stats, reseed env/trainer, repaint (N18).
   // resetQ does the same plus an agent wipe (kept inline to preserve its
   // halt → agent.reset → env.reset order exactly).
   const resetEnv = (): void => {
     haltAndResetStats();
-    env.reset(seed); trainer.setCurrentSeed(seed); requestRender(); // N18
+    setLastWatch('');
+    agent.setHyperparameter('epsilon', initialEpsilon);
+    trainer.startEpisode(seed);
+    setGreedyEval(null);
+    requestRender();
   };
 
   const resetQ = (): void => {
     haltAndResetStats();
+    setLastWatch('');
     agent.reset();
-    agent.setHyperparameter('epsilon', (algorithm === 'linear'
-      ? LINEAR_HYPER_DEFAULTS
-      : TABULAR_HYPER_DEFAULTS).epsilon);
-    env.reset(seed); trainer.setCurrentSeed(seed); requestRender(); // N18
+    agent.setHyperparameter('epsilon', initialEpsilon);
+    trainer.startEpisode(seed);
+    setGreedyEval(null);
+    requestRender();
   };
 
   // Load a policy file. D7.2: a malformed or non-policy file must surface a clear
@@ -340,8 +397,14 @@ export default function App(): JSX.Element {
       if (!loaded) throw new Error('Policy is incompatible with this agent version.');
 
       haltAndResetStats();
+      setLastWatch('');
+      setGreedyEval(null);
       if (policyNumGhosts !== params.numGhosts) {
         setParams((p) => ({ ...p, numGhosts: policyNumGhosts }));
+      } else {
+        // When the count changes the structural effect starts the new board.
+        // Otherwise discard any partial game played with the old weights.
+        trainer.startEpisode(seed);
       }
       requestRender();
     } catch (err) {
@@ -365,6 +428,12 @@ export default function App(): JSX.Element {
     setRewardPreset('custom');
     setParams((p) => ({ ...p, reward: { ...p.reward, [key]: safeNum(rawValue, p.reward[key]) } }));
   };
+
+  const watchStatus = isTraining ? 'Training active learner' + routeStatus
+    : mode === 'human' ? 'Human play'
+    : mode === 'ai' ? 'Watching active learner' + routeStatus + lastWatch
+    : lookaheadCompatible ? 'Frozen seed-7 lookahead player' + lastWatch
+    : 'Lookahead paused: restore validated settings (' + incompatibilities.join(', ') + ')';
 
   // Derived chart data. The moving-average + time-window slicing now live in
   // TelemetryPanel (A5 slice 4a); App keeps `scores` for the topbar stats below.
@@ -416,14 +485,15 @@ export default function App(): JSX.Element {
             <CnnWebglBenchmarkPanel />
           </Suspense>
         )}
-        {showCnnTrainerSmoke && CnnTrainerSmokePanel && (
+        {showCnnTrainerSmoke && (
           <Suspense fallback={<p className="cnn-benchmark-loading">Loading CNN trainer smoke…</p>}>
-            <CnnTrainerSmokePanel />
+            <CnnTrainerSmokePanel onClose={() => setShowCnnTrainerSmoke(false)} />
           </Suspense>
         )}
 
         {/* ── Col 1: Maze ──────────────────────────────── */}
         <EnvironmentPanel
+          playerLabel={isTraining ? 'Training active learner' + routeStatus : mode === 'lookahead' ? (lookaheadCompatible ? 'Frozen seed-7 lookahead' : 'Lookahead paused — incompatible settings') : mode === 'ai' ? 'Watching active learner' + routeStatus : 'Human play'}
           canvasRef={canvasRef}
           mazeBodyRef={mazeBodyRef}
           env={env}
@@ -441,16 +511,23 @@ export default function App(): JSX.Element {
         <ConfigurationPanel
           rewardPreset={rewardPreset}
           onSaveParams={saveParams}
+          initialEpsilon={initialEpsilon}
+          tuningSlots={tuningSlots}
+          tuningStatus={tuningStatus}
+          onSaveTuning={saveTuning}
+          onLoadTuning={loadTuning}
+          onEditHyper={editHyper}
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           mode={mode}
-          setMode={setMode}
+          setMode={changeMode}
+          watchStatus={watchStatus}
           algorithm={algorithm}
           changeAlgorithm={changeAlgorithm}
           params={params}
           setParams={setParams}
           changeNumGhosts={changeNumGhosts}
-          ghostAIType={ghostAIType}
+          ghostAIType={params.ghostAIType}
           setGhostAIType={setGhostAIType}
           viewMode={viewMode}
           setViewMode={setViewMode}
@@ -458,7 +535,6 @@ export default function App(): JSX.Element {
           setRewardPreset={setRewardPreset}
           setReward={setReward}
           agent={agent}
-          requestRender={requestRender}
           trainingSpeed={trainingSpeed}
           updateTrainingSpeed={updateTrainingSpeed}
           stepsPerFrame={stepsPerFrame}
@@ -467,6 +543,7 @@ export default function App(): JSX.Element {
           setRenderEveryNSteps={setRenderEveryNSteps}
           seed={seed}
           setSeed={setSeed}
+          onOpenCnnSmoke={() => setShowCnnTrainerSmoke(true)}
           onResetQ={resetQ}
           onSavePolicy={savePolicy}
           onLoadPolicy={loadPolicy}
@@ -478,6 +555,13 @@ export default function App(): JSX.Element {
           lengths={lengths}
           epsilons={epsilons}
           curEpsilon={curEpsilon}
+          trainingWins={trainer.stats.episodeWins}
+          greedyEval={greedyEval?.trainer === trainer && greedyEval.params === params ? greedyEval : null}
+          onEvaluate={() => {
+            const games = 50;
+            const result = trainer.evaluate(games);
+            setGreedyEval({ trainer, params, captures: result.captures, timeouts: result.timeouts, wins: Math.round(result.winRate * games), games, episode: episodeCount });
+          }}
           timeRange={timeRange}
           setTimeRange={setTimeRange}
         />

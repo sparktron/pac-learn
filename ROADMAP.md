@@ -1,5 +1,101 @@
 # Development Roadmap — Training Quality
 
+## 2026-12-15 (later) — Next phase after the planner study
+
+The default linear recipe trains with the escape guard plus endgame stall
+routing (`routePlanner: 'endgame'`). Greedy play adds a sampled-future
+survival rescue (`playPlanner: 'verified-endgame'`).
+
+- **Five-seed result:** 4,985–4,992 of 5,000 clears on two confirmation
+  panels.
+- **Previous recipe:** 4,917–4,926.
+- **Bundled policy:** `policies/linear-endgame-seed31.json` cleared 995–1,000
+  per 1,000 on five panels.
+- **Gap:** the 99.9% target is not met.
+- **Planner dependence:** the weights still clear 0/1,000 without the planner.
+
+Evidence is in `ENGINEERING_JOURNAL.md` and `test_history.md`, under
+2026-12-15 "Survival planners".
+
+1. **Planner-independent learning** (`ML_INDEPENDENCE_PLAN.md`).
+   - **Gate 1 passed.** The §1 escape-route features (`escapeFeatures=1`,
+     off by default) raised unguarded linear Q from 1,750 to 4,503 of 5,000
+     clears on 153M. On the unopened panel 174M the figures were 1,725 and
+     4,464. Paired gain: +55 points.
+   - **Guarded play got worse** with the features: 4,706 vs 4,952 under the
+     escape guard, mostly endgame timeouts. With `verified-endgame`
+     the gap narrows to 0.3 points (4,980 vs 4,995).
+   - **Guard-free training is non-inferior to arm E (confirmed).** The
+     no-feature control, trained without the guard and played with
+     `verified-endgame`, cleared 4,995 vs 4,990 on 153M. On the unopened
+     panel 175M it cleared 4,978 vs 4,969: paired Δ +.0018
+     [−.0020, +.0056]. That passes the prespecified −0.005 non-inferiority
+     margin. Equivalence within ±0.005 is not shown, because the upper
+     bound is 0.0056. The edge is all from arm E's seed 89 (988 vs 996);
+     on the other four seeds the two arms are within one game. Defaults
+     stay as they are: the gain is not significant. Guard-free training
+     is still a valid base for the planner-independence tracks.
+   - **Next on CPU:**
+     - (a) Train the features with endgame routing (arm C recipe plus
+       `escapeFeatures=1`) and recheck guarded play.
+     - (b) Add the collision-risk and pellet-routing auxiliary targets
+       (§2–3), using the five features as inputs.
+     - (c) Cut the 3× training cost of computing the features on every
+       observation.
+   - Report every result with the planner disabled as well. GPU
+     distillation and DAgger are now unblocked, but wait until (a) shows
+     whether the features can coexist with the guard.
+2. **Remaining captures (3–9 per 5,000).** Most come from the weak training
+   seed 89 and from games where two samples underestimate risk. Try these
+   options:
+   - give the guard's BFS ghost heading and targeting, so it raises fewer
+     false alarms;
+   - search adaptively, adding samples only when sampled survival is
+     marginal;
+   - select a checkpoint by planner-disabled danger weights.
+
+   Measure each option on new panels. Panels 153M, 159M and 171M are now
+   development panels.
+3. **Remaining timeouts (about 5 per 5,000).** Inspect what endgame routing
+   does when no safe path to a pellet exists. Test choosing among several
+   targets before adding new search.
+4. **Frame budget.** The slowest verified decision reached 16.7 ms in
+   Chromium. Cap search nodes per tick, or spread search over idle frames,
+   before raising the sample count.
+5. **Seed variance.** Seeds 71 (under escape) and 89 (under endgame) are
+   weak. Before shipping any new default, run at least five training seeds
+   and confirm on an unopened panel.
+
+## 2026-12-15 — Full-board priority (superseded by the entry above)
+
+The default linear learner now uses the route guard and bounded temporal
+difference updates on the two-ghost Classic board. The shipped checkpoint
+cleared 995/1,000 games. Five other training seeds cleared 1,966/2,000 paired
+outcomes on 400 shared game seeds. These results require the guard at play
+time. The older results below describe earlier configurations.
+
+1. Replay the two forced captures in `bench-out/route-study/final/check.json`.
+   Inspect steps 356–359 and 395–416. Test a second route at the last junction
+   before the escape horizon shrinks. Use independent ghost samples during
+   decisions. Exact future replays belong only in diagnostics.
+2. Address timeouts separately. After 100 moves without a pellet, compare
+   routing to a different reachable pellet against the existing nearest-pellet
+   preference. Measure timeouts, captures and total clears on the same games.
+   Keep the 1,000-step cap. Use the five known failures only for development.
+3. Test whether the safety behavior can be learned. Compare unassisted
+   linear training, filtering only at inference, and an action-conditioned
+   escape-depth input without a mandatory filter. For CNN work, include a
+   pellet-direction target and measure completion from spawn. The frozen
+   CNN timed out 116/120 times with the filter. Prioritize routing over
+   further reward sweeps or longer teacher takeovers.
+4. Compare each change against the shipped system on fresh paired games
+   and several training seeds. Require fewer failures without an increase
+   in captures, and check performance through the exploration floor.
+   Report results with the filter disabled separately. Verify browser
+   frame times on hardware before expanding the search.
+
+## Historical context
+
 The structural/refactor backlog (A1–A5, B1, B2) is **done**. The historical
 tabular 2-ghost track plateaued near 2.5% greedy-eval win rate and `p5 ≈ 55`.
 D8's action-conditioned linear features and D9's target network broke through
@@ -21,6 +117,90 @@ findings. A 2026-08-11 registry refresh added compatible `nanoid@3.3.17` and
 development toolchain now requires Node 20.19+. `npm audit` reports zero
 vulnerabilities; retain the normal lint,
 test, typecheck, build, and CNN-smoke checks when updating this toolchain.
+
+---
+
+## 2026-12-06 — Frozen lookahead watch integration implemented
+
+Configuration → Environment → Mode → **AI watch · 8-move lookahead**
+uses the matched seed-7 frozen policy/head and shared corrected search.
+Current-agent watch and Human remain available; Training always uses the
+active learner. Linear default unchanged. Unsupported dynamics pause the
+frozen watch without editing settings. All 308 tests, typecheck, lint and
+production/no-bench-out builds passed; 12 full-game parity runs included
+17 triggers and one intervention. Historical standalone Chrome passed the
+latency gate; integrated app browser verification remains outstanding due
+to Chrome crashpad and preview socket permission failures. On an enabled
+host, watch complete games and inspect the `lookahead-triggered` User Timing
+entries (decision only, target p95 ≤16.7 ms). No new DAgger/Double-DQN run
+needed for this feature; disagreement variant retired.
+
+## 2026-12-06 — Browser timing and follow-up decision
+
+The saved Chrome benchmark passed the corrected-search latency gate. Expose
+the frozen teacher as an optional AI-watch player. Keep the linear learner
+as the training default. The disagreement-only terminal-win student regressed
+on both fresh panels; retire that variant. See the December 6 follow-up in
+the engineering journal for the run commands and evidence.
+
+## 2026-12-06 — Full-board policy decision
+
+Keep the shipped linear preset. Independent-future eight-move search gained
+4.1 pp on the screen and 4.5 pp on untouched confirmation; its browser latency
+gate is open. The search-free full-board DAgger student's confirmation gain
+was 2.4 pp with a paired interval crossing zero. The full-board CNN won zero
+games at the prespecified small CPU budgets. First priority is a real-browser
+timing run of the frozen search on the deployment device. For the learning
+track, retain tied action values and evaluate a new frozen student on new game
+seeds before changing the default. The December 6 sections in the engineering
+journal and test history contain the run commands and paired results.
+
+## 2026-12-04 — Next experiment in order of priority
+
+The [matched curve and replays](test_history.md#2026-12-04--full-board-plateau-and-single-action-replays)
+put a short-horizon capture predictor ahead of the full-grid T6 run.
+The following experiments are proposed. Keep the shipped linear preset.
+
+1. Freeze a baseline trained for 102,958 steps. Collect decisions from
+   complete games on new training seeds, including wins and safe corridor
+   moves. Branch every legal action at sampled states and follow the
+   baseline for eight ticks. Label capture within that window. Count all
+   simulator steps. Split by whole game seed before branching. Keep the
+   realized future, RNG state and seed out of model inputs.
+2. Compare two small nonlinear predictors with identical labels and
+   budgets. Give one the existing nine action features. Add a local maze
+   patch, power pellets, ghost positions, headings and visible mode
+   information to the other. Measure missed captures and false warnings
+   on naturally distributed validation games. A gain with the same inputs
+   would favor changing the learning objective or model before the encoder.
+3. Use validation games to set a warning threshold. Keep the baseline
+   choice unless it looks dangerous and a safer legal move exists. Evaluate
+   whole games with repeated interventions. Include a random override at
+   a matched rate as a control. Track previously won games lost, timeouts,
+   pellets left on losses and wins by panel. If prediction works offline
+   but play regresses, collect trajectories from the modified policy and
+   relabel before increasing model size.
+4. Freeze settings and compare five paired training seeds on unseen
+   panels. Report paired win differences with uncertainty across both
+   training and game seeds, pooled worst panel, total simulator steps and
+   wall time. Give the baseline the same total step budget too. Promote
+   only a reproducible win gain without a worst-panel regression and
+   synchronize GUI and bench defaults. If local inputs fail, test wider
+   spatial context and repeat the corrected T6 throughput smoke before
+   committing to full-grid training.
+
+---
+
+## 2026-11-27 learning plateau follow-up
+
+Evaluation now runs on separate full-board environments, and the GUI and
+bare bench share the full-board linear preset. The next-exit arrival margin
+improved the single-seed screen but fell from 38.4% to 35.2% mean wins across
+five training seeds on fresh panels. Its pooled worst panel fell from 33.6%
+to 24.0%. Keep the nine-weight linear policy as the reference and the corridor
+feature opt-in. See [test history](test_history.md#2026-11-27--corridor-exit-arrival-margin)
+for the paired results. The full-grid T6 research track remains the next
+training-quality investigation.
 
 ---
 
@@ -422,3 +602,143 @@ does not apply to it.
 | Ghost AI | `src/ghosts/ghostAi.ts` |
 | Bench / sweep / merge CLIs | `scripts/*` |
 | Empirical log (READ FIRST) | `test_history.md` |
+
+### 2026-12-06 — Native CNN runtime
+- [x] Optional Node-only native GPU/CPU backend selection and startup checks.
+- [ ] Run matched CPU/CUDA CNN benchmarks on GPU-enabled host (Node 22);
+  compare equal-step and equal-clock learning before promoting anything.
+- Linear remains the default; browser runtime unchanged.
+
+- [x] User-host native GPU CNN training confirmed: 607.47 steps/s over 45 s
+  (11.18x observed versus earlier unmatched CPU configuration).
+- Matched backend comparison and full-board learning evaluation remain open.
+
+- [x] Million-step native GPU seed-7 CNN run completed; 0/400 full-board
+  wins and zero training wins. Current configuration failed learning gate.
+- [ ] Diagnose learning failure with bounded tests before additional long
+  CNN runs; no promotion or default changes.
+
+- [x] Diagnose saved CNN: full-board reversal collapse and curriculum-specific
+  learning; actual CPU tensor update fixture passed.
+- [ ] Run same checkpoint diagnostic and update fixture on native GPU; compare
+  numerical behavior. Screen curriculum first with controlled short runs;
+  investigate previous-action representation and reward treatment separately.
+
+- [x] Native GPU checkpoint diagnostic and controlled update fixture matched
+  CPU; all recorded behavior metrics identical across 72 games/backend.
+- [ ] Matched 100k-step curriculum screen (.9 versus 0), fresh seed-7 models;
+  compare full-board evaluation and reversal rates before longer runs.
+
+- [x] 100k-step seed-7 curriculum screen: zero curriculum improved mean
+  full-board eval score 234.00 -> 674.61, both 0/200 wins. CNN bench default
+  now zero; production linear defaults unchanged.
+- [ ] Confirm on additional seeds with saved weights and intermediate budgets;
+  control exploration schedule and RNG separately before causal claims.
+
+- [x] Seed-11 replication and checkpoint diagnostics: zero curriculum improves
+  score on all panels and reduces full-board reversal rate 41.44% -> 13.15%.
+  Both 0/200 wins; retain zero CNN bench default.
+- [ ] Full-board-only learning curve at 250k and 500k steps; preserve weights,
+  compare against 100k checkpoint before another million-step run.
+
+- [x] Full-board learning curve completed at 250k and 1M (user substituted
+  1M for 500k); 1M score 1881.97 vs 1322.17 at 100k, still zero wins.
+  Checkpoint diagnostics show low full-board reversals but poor depleted-board
+  generalization. No promotion or further duration scaling yet.
+- [ ] Quantify Q calibration against empirical discounted returns and identify
+  capture/timeout and missing-observation failure modes; then screen one
+  targeted training hyperparameter at a time.
+
+- [x] Greedy-return/capture calibration: 72/72 captures, terminal conditional
+  Q error grows from +61.92 at 100k to +511.79 at 1M; early returns remain
+  underestimated. No default change. Missing observation features identified
+  by code inspection, causal effect untested.
+- [ ] Matched 250k CNN gamma screen (.99 vs .997), seeds 7/11, same other
+  settings, common full-board evaluation and calibration panels. Qualify
+  by wins, capture behavior and return calibration before longer runs.
+
+- [x] Gamma screen runner and CPU end-to-end smoke; full GPU comparison
+  pending host execution (agent context lacks /dev/nvidia0).
+  Run `bash scripts/cnn-gamma-screen.sh` under Node 22.
+
+- [x] Matched gamma screen completed: .99 improved pooled score 46.85%
+  and terminal calibration on both seeds, still zero wins. Shared experimental
+  CNN default .99; production linear unchanged.
+- [ ] Diagnose missing state features/observation aliasing before adding
+  feature planes; compare against the .99 CNN baseline at matched budget.
+
+- [x] Natural alias audit: 99 distinct repeated-observation pairs, 60
+  next-observation divergences, 6 four-move capture divergences (one game).
+  Heading/identity are joint suspects; causal attribution untested.
+- [ ] Implement opt-in expanded CNN encoder with identity-conditioned ghost
+  position/heading, preserving six-plane checkpoint compatibility; matched
+  .99 250k screen before promotion. Consider separate timer/action ablations.
+
+- [x] Shared ghost heading as the CNN observation default, optional ghost
+  identity for two-ghost runs, legacy checkpoint compatibility verified.
+- [ ] Compare legacy, heading and heading-identity at matched gamma .99 and
+  250k steps on seeds 7 and 11. Evaluate win rate and capture behavior.
+
+- [x] Compared CNN layouts at .99 and 250k steps on seeds 7 and 11.
+  Each layout went 0/400. Both expanded layouts regressed in score on both
+  seeds versus saved legacy controls. Use six-plane as the CNN control.
+  Heading remains the GUI smoke baseline and identity remains opt-in.
+
+- [x] Added CNN reward screen for the four UI presets and single-change
+  ghost-bonus and capture-penalty candidates. Common default scoring at eval.
+- [ ] Run the matched 100k reward screen and confirm any promising setting
+  on fresh game and training seeds. Compare board clears and pellet coverage.
+
+- [x] Overnight CNN reward sweep complete. Ghost-hunting improved held-out
+  pellet coverage at 1M steps, while both arms went 0/600 in confirmation.
+- [x] Replayed six 1M-step ghost-hunting checkpoints from both sweeps. The
+  final decision had an immediate escape in 120/120 captured games. The
+  chosen moves in the preceding seven ticks still allowed a four-tick escape.
+
+- [x] Implemented two-level factorial CNN screening with pairwise effects,
+  a joint configuration proposal and held-out confirmation.
+- [x] Completed the focused five-factor GPU screen, shortlist and confirmation.
+  Factor-007 led ghost-hunting by 22.90 pellets at 500k steps and trailed by
+  17.21 in the fresh 1M-step confirmation. Both went 0/600. Keep ghost-hunting
+  as the research reference and defer further reward tuning.
+- [x] Screened one-step capture examples against ghost-hunting on three fresh
+  CNN training seeds and two fresh game panels. Both arms went 0/180. The
+  candidate left 7.11 more pellets on average and regressed on two seeds.
+  Stop this candidate at screening. Keep existing defaults.
+- [x] Natural-endgame CNN screen complete. A 20% mix of real late-game
+  starts raised trailing-five 10-pellet clear rate from 0% to 3.17%, below
+  the 5-point confirmation gate. Across all ten checkpoints neither arm
+  reached 30 pellets from a full board in 1,800 evaluations per arm.
+  Keep the natural-endgame evaluation panels and the existing defaults.
+- [x] Successful teacher finishes raised trailing-five 10-pellet clears
+  from 2.83% to 19.33%, with gains on all three seeds. Both arms failed
+  to reach 30 pellets from full boards.
+- [x] Confirmed the teacher-finish gain at 1M on six fresh seed pairs.
+  Trailing-five 10-pellet clear rate gained 8.92 points and improved on
+  five seeds. Neither arm reached 30 pellets from a full board.
+- [x] The 30-to-10 teacher-route screen regressed on all three seeds at
+  500k, and full-board coverage regressed. Retire this variant.
+- [x] One-step capture intervention improved full-board coverage on all
+  six frozen policies. It produced zero clears and only 4/240 games
+  reached 30 pellets. Early collision avoidance alone leaves a large
+  full-board routing gap.
+- [x] Full-board teacher replay failed. Both arms had zero reaches at 60
+  pellets in 2,400 evaluations per arm. At 500k, clear rates from 10 and
+  30 pellets both regressed.
+- [x] Direct teacher-action supervision matched 91.8–93.3% of held-out
+  teacher decisions at the final checkpoints. All 960 full-board clone
+  evaluations ended in capture. Endgame retention failed.
+- [x] Teacher recovery on clone-visited states produced 26/66 clears
+  after a nonfatal first disagreement and 50/120 from the final
+  pre-capture decision. The clone lost every matched continuation.
+- [x] Teacher corrections on the clones' own trajectories failed the
+  full-board and endgame-retention gates. Clears from 10 improved from
+  9.0% to 12.0% over the matched control. Clears from 30 lagged the
+  frozen DQN and neither arm reached 60 pellets from spawn.
+- [x] Successful teacher recovery continuations improved clears from 30
+  and 10 pellets on all three seeds and passed endgame retention.
+  Neither arm cleared a full board or reached 60 pellets from spawn.
+- [ ] Run the frozen recovery takeover comparison on 40 fresh full boards
+  per checkpoint. Compare one teacher move, 16 moves, and teacher control
+  through termination from the same first imminent capture. The pilot
+  cleared 0, 1, and 3 of 12 boards in those arms, respectively.

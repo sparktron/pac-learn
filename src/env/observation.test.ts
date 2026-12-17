@@ -43,19 +43,16 @@ describe('observation encoding', () => {
   // env's canMove() wraps through nextPosition() first, so at a tunnel mouth
   // the observation reported a wall for a move the env offers as legal and
   // executes. The invariant: a legal action is never encoded as blocked.
-  // (The converse does not hold — getLegalActions also excludes the ghost
-  // house, so an unblocked action can still be illegal.)
-  test('legal actions are never encoded as walls, including at tunnel mouths (v10)', () => {
+  test('the wall mask agrees with movement at tunnel mouths and the ghost-house entrance', () => {
     const env = createDefaultEnv();
     env.reset(11);
     const w = env.world.width;
 
     const checkHere = (): void => {
       const o = env.observe();
-      for (const a of env.getLegalActionIndices()) {
-        // wallMask bits are CARD order (N/E/S/W); actions are up/down/left/right.
-        const bit = [0, 2, 3, 1][a];
-        expect((o.wallMask >> bit) & 1).toBe(0);
+      const legal = env.getLegalActions();
+      for (const [bit, direction] of (['up', 'right', 'down', 'left'] as const).entries()) {
+        expect(Boolean(o.wallMask & (1 << bit))).toBe(!legal.includes(direction));
       }
     };
 
@@ -73,6 +70,12 @@ describe('observation encoding', () => {
     // Guard the guard: on a maze with no wrap row this test would prove nothing.
     expect(tunnelRows).toBeGreaterThan(0);
 
+    for (const x of [13, 14]) {
+      env.getPacmen()[0].pos = { x, y: 12 };
+      expect(env.getLegalActions()).not.toContain('down');
+      checkHere();
+    }
+
     // Then a normal rollout for the ordinary (non-tunnel) tiles.
     env.reset(11);
     for (let step = 0; step < 2000; step += 1) {
@@ -81,6 +84,35 @@ describe('observation encoding', () => {
       const r = env.step(legal[step % legal.length]);
       if (r.done) env.reset(11 + step);
     }
+  });
+
+  test('ghost offsets, ordering and heading use the vertical tunnel', () => {
+    const world: WorldState = {
+      width: 5, height: 9, verticalTunnel: true, isWall: () => false, isGhostHouse: () => false,
+      pellets: [], powerPellets: [], heatmap: [],
+    };
+    const pac = { x: 2, y: 0 };
+    const ghosts = [{ x: 2, y: 2 }, { x: 2, y: 8 }];
+    const o = encodeObservation(world, pac, ghosts, [], -1, 0, 0, 0, ['down', 'down']);
+    expect(o.ghostRel).toEqual([{ dx: 0, dy: 2 }, { dx: 0, dy: -1 }]);
+    expect(o.nearestGhostDists).toEqual([1, 2]);
+    expect(o.nearestGhostRel[0]).toEqual({ dx: 0, dy: -1, edible: false });
+    expect(o.ghostCodes[0]).toBe(1);
+    expect(o.ghostHeadings).toEqual([1, 2]);
+  });
+
+  test('pellet routing avoids a ghost-house shortcut', () => {
+    const world: WorldState = {
+      width: 7, height: 5,
+      isWall: (x, y) => x < 1 || x > 5 || y < 1 || y > 3,
+      isGhostHouse: (x, y) => x === 3 && y === 2,
+      pellets: Array.from({ length: 5 }, () => Array<boolean>(7).fill(false)),
+      powerPellets: [], heatmap: [],
+    };
+    world.pellets[2][4] = true;
+    const o = encodeObservation(world, { x: 2, y: 2 }, []);
+    expect(o.nearestPelletDir).toBe(0);
+    expect(o.nearestPelletDist).toBe(4);
   });
 
   test('different ghost zone codes produce distinct keys', () => {

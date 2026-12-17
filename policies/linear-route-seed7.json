@@ -1,0 +1,33 @@
+{
+  "algorithm": "linear-qlearning",
+  "routeGuard": true,
+  "mazeId": "pacman-classic",
+  "timestamp": "2026-12-15T14:43:00.228Z",
+  "numGhostsEncoded": 2,
+  "version": 6,
+  "weights": [
+    [
+      1926.732421875,
+      0,
+      49.55743408203125,
+      -347.3018798828125,
+      2.4793050289154053,
+      10.19388484954834,
+      -14.737035751342773,
+      0.6377723813056946,
+      -1.3217519521713257
+    ]
+  ],
+  "hyper": {
+    "alpha": 0.02,
+    "gamma": 0.997,
+    "epsilon": 0.24597572030355028,
+    "epsilonDecay": 0.9995,
+    "epsilonMin": 0.05,
+    "endgameEpsilon": 0,
+    "endgameBucketThreshold": 1,
+    "lambda": 0,
+    "targetSyncSteps": 2000,
+    "nStep": 1
+  }
+}

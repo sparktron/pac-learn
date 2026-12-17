@@ -1,10 +1,19 @@
-import { type Action, ACTIONS } from '../engine/types';
+import { type Action, ACTIONS, directionToAction } from '../engine/types';
 import type { PacmanEnvironment } from '../env/environment';
 import { initializeTensorRuntime, tf } from './tfRuntime';
 
 export const CNN_GRID_WIDTH = 28;
 export const CNN_GRID_HEIGHT = 31;
-export const CNN_INPUT_PLANES = 6;
+export const CNN_OBSERVATION_PLANES = { legacy: 6, heading: 10, 'heading-identity': 20 } as const;
+export type CnnObservation = keyof typeof CNN_OBSERVATION_PLANES;
+export const DEFAULT_CNN_OBSERVATION = 'heading' as const;
+export const CNN_INPUT_PLANES = CNN_OBSERVATION_PLANES[DEFAULT_CNN_OBSERVATION];
+
+/** Validate a layout from CLI arguments or checkpoint metadata. */
+export function parseCnnObservation(value: unknown): CnnObservation {
+  if (value === 'legacy' || value === 'heading' || value === 'heading-identity') return value;
+  throw new Error(`Unknown CNN observation layout: ${String(value)}`);
+}
 export const CNN_STATE_SIZE = CNN_GRID_WIDTH * CNN_GRID_HEIGHT * CNN_INPUT_PLANES;
 
 export interface CnnState {
@@ -13,17 +22,23 @@ export interface CnnState {
 
 /**
  * Encode the classic board as channels-last planes: wall, pellet, power pellet,
- * Pac-Man, dangerous ghosts, edible ghosts. Padding outside a smaller maze is
+ * Pac-Man, dangerous ghosts, edible ghosts, and layout-specific ghost features.
+ * Padding outside a smaller maze is
  * wall-filled so the fixed CNN input remains unambiguous.
  */
-export const encodeCnnState = (env: PacmanEnvironment): CnnState => {
+export const encodeCnnState = (env: PacmanEnvironment, observation: CnnObservation = DEFAULT_CNN_OBSERVATION): CnnState => {
   const { width, height } = env.world;
   if (width > CNN_GRID_WIDTH || height > CNN_GRID_HEIGHT) {
     throw new Error(`CNN encoder supports boards up to ${CNN_GRID_WIDTH}×${CNN_GRID_HEIGHT}; received ${width}×${height}`);
   }
-  const data = new Float32Array(CNN_STATE_SIZE);
+  const planes = CNN_OBSERVATION_PLANES[observation];
+  const withIdentity = observation === 'heading-identity';
+  if (withIdentity && env.ghosts.some(ghost => ghost.id !== 0 && ghost.id !== 1)) {
+    throw new Error('CNN heading-identity supports only ghost IDs 0 and 1');
+  }
+  const data = new Float32Array(CNN_GRID_WIDTH * CNN_GRID_HEIGHT * planes);
   const offset = (x: number, y: number, plane: number): number =>
-    (y * CNN_GRID_WIDTH + x) * CNN_INPUT_PLANES + plane;
+    (y * CNN_GRID_WIDTH + x) * planes + plane;
 
   // Padding is wall, preserving a rectangular input without introducing paths.
   for (let y = 0; y < CNN_GRID_HEIGHT; y += 1) {
@@ -40,7 +55,18 @@ export const encodeCnnState = (env: PacmanEnvironment): CnnState => {
   if (pac) data[offset(pac.pos.x, pac.pos.y, 3)] = 1;
   for (const ghost of env.ghosts) {
     if (ghost.inBox || ghost.releaseDelay > 0) continue;
-    data[offset(ghost.pos.x, ghost.pos.y, ghost.edibleTimer > 0 ? 5 : 4)] = 1;
+    const { x, y } = ghost.pos;
+    data[offset(x, y, ghost.edibleTimer > 0 ? 5 : 4)] = 1;
+    if (observation === 'legacy') continue;
+    // Shared one-hot directions retain both headings when ghosts overlap.
+    const direction = ghost.lastDir === null ? null : directionToAction(ghost.lastDir);
+    if (direction !== null) data[offset(x, y, 6 + direction)] = 1;
+    if (withIdentity) {
+      // Occupancy plus four heading planes for each stable simulator ghost ID.
+      const first = 10 + ghost.id * 5;
+      data[offset(x, y, first)] = 1;
+      if (direction !== null) data[offset(x, y, first + 1 + direction)] = 1;
+    }
   }
   return { data };
 };
@@ -123,7 +149,8 @@ export interface CnnDqnHyperParams {
 }
 
 export const CNN_DQN_DEFAULTS: CnnDqnHyperParams = {
-  gamma: 0.997,
+  // Dec 8 matched CNN screen: .99 improved mean eval score 46.9% across seeds 7 and 11; zero wins at either gamma.
+  gamma: 0.99,
   epsilon: 0.3,
   epsilonDecay: 0.9995,
   epsilonMin: 0.05,
@@ -134,11 +161,11 @@ export const CNN_DQN_DEFAULTS: CnnDqnHyperParams = {
   seed: 7,
 };
 
-const createModel = (hyper: CnnDqnHyperParams): tf.LayersModel => {
+const createModel = (hyper: CnnDqnHyperParams, planes: number): tf.LayersModel => {
   const kernelInitializer = tf.initializers.glorotUniform({ seed: hyper.seed });
   return tf.sequential({
     layers: [
-      tf.layers.conv2d({ inputShape: [CNN_GRID_HEIGHT, CNN_GRID_WIDTH, CNN_INPUT_PLANES], filters: 16, kernelSize: 3, strides: 2, padding: 'same', activation: 'relu', kernelInitializer }),
+      tf.layers.conv2d({ inputShape: [CNN_GRID_HEIGHT, CNN_GRID_WIDTH, planes], filters: 16, kernelSize: 3, strides: 2, padding: 'same', activation: 'relu', kernelInitializer }),
       tf.layers.conv2d({ filters: 32, kernelSize: 3, strides: 2, padding: 'same', activation: 'relu', kernelInitializer }),
       tf.layers.flatten(),
       tf.layers.dense({ units: 128, activation: 'relu', kernelInitializer }),
@@ -161,10 +188,11 @@ export interface PackedCnnBatch {
  * arrays upload directly to TensorFlow.js without the allocations caused by
  * flatMap(Array.from(...)).
  */
-export const packCnnBatch = (batch: readonly CnnTransition[]): PackedCnnBatch => {
+export const packCnnBatch = (batch: readonly CnnTransition[], planes: number = CNN_INPUT_PLANES): PackedCnnBatch => {
   if (batch.length === 0) throw new Error('cannot train an empty batch');
-  const states = new Float32Array(batch.length * CNN_STATE_SIZE);
-  const nextStates = new Float32Array(batch.length * CNN_STATE_SIZE);
+  const stateSize = CNN_GRID_WIDTH * CNN_GRID_HEIGHT * planes;
+  const states = new Float32Array(batch.length * stateSize);
+  const nextStates = new Float32Array(batch.length * stateSize);
   const actions = new Int32Array(batch.length);
   const rewards = new Float32Array(batch.length);
   const bootstrapMask = new Float32Array(batch.length);
@@ -172,11 +200,11 @@ export const packCnnBatch = (batch: readonly CnnTransition[]): PackedCnnBatch =>
   legalActionBias.fill(-1e9);
 
   batch.forEach((transition, index) => {
-    if (transition.state.data.length !== CNN_STATE_SIZE || transition.nextState.data.length !== CNN_STATE_SIZE) {
-      throw new Error(`CNN transition ${index} must contain ${CNN_STATE_SIZE} values per state`);
+    if (transition.state.data.length !== stateSize || transition.nextState.data.length !== stateSize) {
+      throw new Error(`CNN transition ${index} must contain ${stateSize} values per state`);
     }
-    states.set(transition.state.data, index * CNN_STATE_SIZE);
-    nextStates.set(transition.nextState.data, index * CNN_STATE_SIZE);
+    states.set(transition.state.data, index * stateSize);
+    nextStates.set(transition.nextState.data, index * stateSize);
     actions[index] = transition.action;
     rewards[index] = transition.reward;
     if (!transition.done && transition.nextLegalActions.length > 0) bootstrapMask[index] = 1;
@@ -207,6 +235,7 @@ export interface CnnTrainProfile {
 }
 
 export class CnnDqnAgent {
+  readonly inputPlanes: number;
   readonly replay: ReplayBuffer;
   readonly online: tf.LayersModel;
   readonly target: tf.LayersModel;
@@ -214,14 +243,17 @@ export class CnnDqnAgent {
   private updatesSinceSync = 0;
   hyper: CnnDqnHyperParams;
 
-  constructor(hyper: Partial<CnnDqnHyperParams> = {}) {
+  constructor(hyper: Partial<CnnDqnHyperParams> = {}, readonly observation: CnnObservation = DEFAULT_CNN_OBSERVATION) {
+    this.inputPlanes = CNN_OBSERVATION_PLANES[observation];
     this.hyper = { ...CNN_DQN_DEFAULTS, ...hyper };
     this.replay = new ReplayBuffer(this.hyper.replayCapacity);
-    this.online = createModel(this.hyper);
-    this.target = createModel(this.hyper);
+    this.online = createModel(this.hyper, this.inputPlanes);
+    this.target = createModel(this.hyper, this.inputPlanes);
     this.syncTarget();
     this.optimizer = tf.train.adam(this.hyper.learningRate);
   }
+
+  encode(env: PacmanEnvironment): CnnState { return encodeCnnState(env, this.observation); }
 
   async ready(): Promise<string> { return initializeTensorRuntime(); }
 
@@ -311,7 +343,7 @@ export class CnnDqnAgent {
   }
 
   private async predict(model: tf.LayersModel, state: CnnState): Promise<number[]> {
-    const input = tf.tensor4d(state.data, [1, CNN_GRID_HEIGHT, CNN_GRID_WIDTH, CNN_INPUT_PLANES]);
+    const input = tf.tensor4d(state.data, [1, CNN_GRID_HEIGHT, CNN_GRID_WIDTH, this.inputPlanes]);
     const output = model.predict(input) as tf.Tensor2D;
     const values = Array.from(await output.data());
     input.dispose();
@@ -339,7 +371,7 @@ export class CnnDqnAgent {
   async profileAct(state: CnnState): Promise<{ forwardMs: number; readbackMs: number }> {
     await this.ready();
     const startedAt = performance.now();
-    const input = tf.tensor4d(state.data, [1, CNN_GRID_HEIGHT, CNN_GRID_WIDTH, CNN_INPUT_PLANES]);
+    const input = tf.tensor4d(state.data, [1, CNN_GRID_HEIGHT, CNN_GRID_WIDTH, this.inputPlanes]);
     const output = this.online.predict(input) as tf.Tensor2D;
     const forwardMs = performance.now() - startedAt;
     const readbackStartedAt = performance.now();
@@ -357,13 +389,13 @@ export class CnnDqnAgent {
    * The returned scalar is the sole value trainBatch reads back to the CPU.
    */
   private createBatchLoss(batch: readonly CnnTransition[]): tf.Scalar {
-    const packed = packCnnBatch(batch);
+    const packed = packCnnBatch(batch, this.inputPlanes);
     return tf.tidy(() => {
       const shape: [number, number, number, number] = [
         batch.length,
         CNN_GRID_HEIGHT,
         CNN_GRID_WIDTH,
-        CNN_INPUT_PLANES,
+        this.inputPlanes,
       ];
       const states = tf.tensor4d(packed.states, shape);
       const nextStates = tf.tensor4d(packed.nextStates, shape);
