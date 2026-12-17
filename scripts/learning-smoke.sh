@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Deterministic I1 regression smoke for the promoted T7 linear baseline.
+# Deterministic I1 regression smoke for the shipped training preset.
 #
-# Runs the same single-worker configuration twice, checks byte-identical learning
-# outputs (apart from elapsed wall time), then asserts conservative quality floors.
+# Runs the shipped training preset twice, adding a mid-training evaluation in
+# the second run. Compares deterministic training and final policy outputs, then
+# asserts conservative quality floors.
 # The fixed episode budget keeps this suitable for CI; output is temporary unless
 # outDir=<path> is supplied for local inspection.
 set -euo pipefail
@@ -37,23 +38,14 @@ fi
 
 cd "$REPO_DIR"
 COMMON_ARGS=(
-  algorithm=linear
-  ghosts=2
-  seed=7
   episodes=2000
-  endgameCurriculum=0.90
-  stepPenalty=-0.02
-  alpha=0.02
-  targetSyncSteps=2000
-  evalEvery=2000
   evalEpisodes=50
   evalPanels=1000000,2000000,3000000,4000000
   snapshotEvery=0
   reportEvery=0
 )
 
-for run in run-a run-b; do
-  "$VITE_NODE" scripts/overnight-bench.ts -- "outDir=$OUT_BASE/$run" "${COMMON_ARGS[@]}" > "$OUT_BASE/$run.log"
-done
+"$VITE_NODE" scripts/overnight-bench.ts -- "outDir=$OUT_BASE/run-a" evalEvery=2000 "${COMMON_ARGS[@]}" > "$OUT_BASE/run-a.log"
+"$VITE_NODE" scripts/overnight-bench.ts -- "outDir=$OUT_BASE/run-b" evalEvery=1000 "${COMMON_ARGS[@]}" > "$OUT_BASE/run-b.log"
 
 node scripts/assert-learning-smoke.mjs "$OUT_BASE"

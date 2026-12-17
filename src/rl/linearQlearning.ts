@@ -42,6 +42,8 @@
  * — only the bootstrap target is delayed.
  */
 
+import { isRoutePlanner, type RoutePlanner } from '../env/survivalPlanner';
+import { ESCAPE_FEATURES_PER_ACTION } from '../env/escapeRoutes';
 import { type Observation, PELLET_SEARCH_RADIUS } from '../env/observation';
 import { type Action, ACTIONS, DIRECTIONS, DIR_VEC, reverseAction } from '../engine/types';
 import type { GreedyTieBreak } from './qlearning';
@@ -73,6 +75,15 @@ export interface LinearQHyperParams {
 
 export interface SerializedLinearPolicy {
   algorithm: 'linear-qlearning';
+  routeGuard?: boolean;
+  /** Absent in files written before the Dec 2026 planner study: 'escape'. */
+  routePlanner?: RoutePlanner;
+  /** Planner for greedy play when it differs from the training planner.
+   *  Absent: play uses `routePlanner`. */
+  playPlanner?: RoutePlanner;
+  /** True when the weights include the §1 escape-route features; the
+   *  environment must then set `escapeFeatures`. Absent: false. */
+  escapeFeatures?: boolean;
   mazeId: string;
   timestamp: string;
   numGhostsEncoded: number;
@@ -116,6 +127,13 @@ const WALL_BIT_FOR_ACTION = [0, 2, 3, 1];
 // instead of returning sentinel 4, changing feature 2's meaning. Five-seed,
 // four-panel confirmation: 33.72–36.79% mean greedy wins versus 27.75% bounded.
 const FEATURE_SCHEMA_VERSION = 6;
+const CORRIDOR_FEATURE_SCHEMA_VERSION = 7;
+// Optional escape-route features (ML_INDEPENDENCE_PLAN §1, Dec 2026) append
+// ESCAPE_FEATURES_PER_ACTION values after the base (and corridor) features.
+// The default schema stays 6, so existing policies load unchanged.
+const ESCAPE_FEATURE_SCHEMA_VERSION = 8;
+const CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION = 9;
+const CORRIDOR_MARGIN_SCALE = 12;
 
 // D5.8: normalization constants. Linear FA + bootstrapping + off-policy is the
 // "deadly triad" — it has no convergence guarantee, and a mix of raw-magnitude
@@ -137,8 +155,9 @@ const EDIBLE_CHASE_RADIUS = 8;
  * move is blocked by a wall the env keeps Pac-Man in place, so the post-move
  * offsets equal the current ones in that case.
  */
-export function extractFeatures(obs: Observation, action: Action): Float32Array {
-  const features = new Float32Array(NUM_FEATURES);
+export function extractFeatures(obs: Observation, action: Action, corridorExitFeature = false,
+  escapeFeatures = false): Float32Array {
+  const features = new Float32Array(featureCount(corridorExitFeature, escapeFeatures));
   // 0: Bias term
   features[0] = 1.0;
 
@@ -192,7 +211,24 @@ export function extractFeatures(obs: Observation, action: Action): Float32Array 
   // env's reversePenalty).
   features[8] = obs.lastAction >= 0 && action === reverseAction(obs.lastAction as Action) ? 1.0 : 0.0;
 
+  if (corridorExitFeature) {
+    const margin = obs.corridorExitMargins?.[action] ?? 0;
+    features[NUM_FEATURES] = Math.max(-1, Math.min(1, margin / CORRIDOR_MARGIN_SCALE));
+  }
+  if (escapeFeatures) {
+    // Escape depth, tie for best depth, escape breadth, threat arrival time
+    // and ghost-aware pellet distance for this move; zero when absent.
+    const base = NUM_FEATURES + Number(corridorExitFeature);
+    const values = obs.escapeActionFeatures;
+    for (let k = 0; k < ESCAPE_FEATURES_PER_ACTION; k++) {
+      features[base + k] = values?.[action * ESCAPE_FEATURES_PER_ACTION + k] ?? 0;
+    }
+  }
   return features;
+}
+
+export function featureCount(corridorExitFeature = false, escapeFeatures = false): number {
+  return NUM_FEATURES + Number(corridorExitFeature) + (escapeFeatures ? ESCAPE_FEATURES_PER_ACTION : 0);
 }
 
 export class LinearQLearningAgent {
@@ -225,11 +261,11 @@ export class LinearQLearningAgent {
    * breaking symmetry so the greedy rollout cannot cycle.
    */
   readonly defaultEvalTieBreak: GreedyTieBreak = 'random';
-  readonly w = new Float32Array(NUM_FEATURES);
+  readonly w: Float32Array;
   // D9: target network for the TD bootstrap — see the file header. Starts
   // equal to w (zero-init) so the first targetSyncSteps updates behave
   // identically to no target network.
-  private readonly wTarget = new Float32Array(NUM_FEATURES);
+  private readonly wTarget: Float32Array;
   private stepsSinceSync = 0;
   private readonly nStepBuffer = new NStepReturnBuffer((transitions) => this.applyNStep(transitions));
 
@@ -237,7 +273,20 @@ export class LinearQLearningAgent {
   loadedNumGhosts: number | null = null;
   trainedNumGhosts: number | null = null;
 
-  constructor(hyper: LinearQHyperParams) {
+  routeGuard: boolean;
+  /** Which route planner refines the guard; ignored when routeGuard is off. */
+  routePlanner: RoutePlanner;
+  /** Planner for greedy play (evaluation, watch); null = `routePlanner`. */
+  playPlanner: RoutePlanner | null;
+
+  constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false, private readonly defaultGuard = false,
+    private readonly defaultPlanner: RoutePlanner = 'escape', private readonly defaultPlayPlanner: RoutePlanner | null = null,
+    readonly escapeFeatures = false) {
+    this.routeGuard = defaultGuard;
+    this.routePlanner = defaultPlanner;
+    this.playPlanner = defaultPlayPlanner;
+    this.w = new Float32Array(featureCount(corridorExitFeature, escapeFeatures));
+    this.wTarget = new Float32Array(this.w.length);
     this.hyper = { ...hyper };
     // D5.1: weights start at zero (Float32Array is zero-filled), for full
     // reproducibility. Linear Q-learning needs no symmetry-breaking — greedy
@@ -272,9 +321,9 @@ export class LinearQLearningAgent {
   }
 
   private qValueWith(weights: Float32Array, obs: Observation, action: Action): number {
-    const features = extractFeatures(obs, action);
+    const features = extractFeatures(obs, action, this.corridorExitFeature, this.escapeFeatures);
     let q = 0;
-    for (let i = 0; i < NUM_FEATURES; i++) {
+    for (let i = 0; i < this.w.length; i++) {
       q += weights[i] * features[i];
     }
     return q;
@@ -295,6 +344,17 @@ export class LinearQLearningAgent {
     if (effectiveEps > 0 && random() < effectiveEps) {
       return legalActions[Math.floor(random() * legalActions.length)] ?? legalActions[0];
     }
+
+    return this.actGreedy(obs, legalActions, random, tieBreak);
+  }
+
+  actGreedy(
+    obs: Observation,
+    legalActions: Action[],
+    random: () => number,
+    tieBreak: GreedyTieBreak = this.defaultEvalTieBreak,
+  ): Action {
+    if (legalActions.length === 0) return ACTIONS[0];
 
     // Greedy: pick the action with the highest Q-value over its OWN features.
     const qByAction = new Map<number, number>();
@@ -330,9 +390,10 @@ export class LinearQLearningAgent {
     nextObs: Observation,
     done: boolean,
     nextLegalActions: Action[] = [...ACTIONS],
+    tdClip = 0,
   ): void {
     this.nStepBuffer.push(
-      { obs, action, reward, nextObs, done, nextLegalActions },
+      { obs, action, reward, nextObs, done, nextLegalActions, tdClip },
       this.hyper.nStep ?? 1,
     );
   }
@@ -340,7 +401,7 @@ export class LinearQLearningAgent {
   private applyNStep(transitions: readonly NStepTransition[]): void {
     const first = transitions[0];
     const last = transitions[transitions.length - 1];
-    const features = extractFeatures(first.obs, first.action);
+    const features = extractFeatures(first.obs, first.action, this.corridorExitFeature, this.escapeFeatures);
     const currentQ = this.qValue(first.obs, first.action);
 
     // D9: bootstrap off the target weights (frozen between syncs) when
@@ -367,14 +428,19 @@ export class LinearQLearningAgent {
       discount *= this.hyper.gamma;
     }
     if (!last.done) target += discount * bestNextQ;
-    const tdError = target - currentQ;
+    const residual = target - currentQ;
+    // Huber gradient on the prediction error, leaving rewards and TD targets
+    // intact. A late terminal update could invert the pellet-direction weight
+    // in an otherwise strong policy (Dec 15, unbounded 2,000-episode smoke).
+    const limit = first.tdClip ?? 0;
+    const tdError = limit > 0 ? Math.max(-limit, Math.min(limit, residual)) : residual;
 
     // Update the shared weights: w := w + α · (δ · f(s,a) − λ · w)
     // D5.2: the L2 decay is scaled by α (standard SGD weight decay). Inert at
     // the default λ=0; matters once a user sets λ.
     const alpha = this.hyper.alpha;
     const lambda = this.hyper.lambda ?? 0;
-    for (let i = 0; i < NUM_FEATURES; i++) {
+    for (let i = 0; i < this.w.length; i++) {
       this.w[i] = this.w[i] + alpha * (tdError * features[i] - lambda * this.w[i]);
     }
 
@@ -392,8 +458,15 @@ export class LinearQLearningAgent {
     this.hyper.epsilon = Math.max(this.hyper.epsilonMin, this.hyper.epsilon * this.hyper.epsilonDecay);
   }
 
+  discardPendingTransitions(): void {
+    this.nStepBuffer.clear();
+  }
+
   reset(): void {
     // D5.1: zero-init (see constructor) for deterministic restarts.
+    this.routeGuard = this.defaultGuard;
+    this.routePlanner = this.defaultPlanner;
+    this.playPlanner = this.defaultPlayPlanner;
     this.w.fill(0);
     this.wTarget.fill(0);
     this.stepsSinceSync = 0;
@@ -413,13 +486,22 @@ export class LinearQLearningAgent {
     this.trainedNumGhosts = n;
   }
 
+  private get featureSchemaVersion(): number {
+    if (this.escapeFeatures) return this.corridorExitFeature ? CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION : ESCAPE_FEATURE_SCHEMA_VERSION;
+    return this.corridorExitFeature ? CORRIDOR_FEATURE_SCHEMA_VERSION : FEATURE_SCHEMA_VERSION;
+  }
+
   serialize(mazeId: string, numGhostsEncoded: number): SerializedLinearPolicy {
     return {
       algorithm: 'linear-qlearning',
+      routeGuard: this.routeGuard,
+      routePlanner: this.routePlanner,
+      ...(this.playPlanner === null ? {} : { playPlanner: this.playPlanner }),
+      ...(this.escapeFeatures ? { escapeFeatures: true } : {}),
       mazeId,
       timestamp: new Date().toISOString(),
       numGhostsEncoded: this.trainedNumGhosts ?? numGhostsEncoded,
-      version: FEATURE_SCHEMA_VERSION,
+      version: this.featureSchemaVersion,
       weights: [Array.from(this.w)],
       hyper: this.hyper,
     };
@@ -428,42 +510,44 @@ export class LinearQLearningAgent {
   /** Load a compatible policy. Returns false when its feature/environment
    *  metadata cannot be used by the current agent. */
   load(data: SerializedLinearPolicy, currentNumGhosts?: number): boolean {
-    const liveExploration = {
+    if ((data.routeGuard !== undefined && typeof data.routeGuard !== 'boolean')
+      || (data.routePlanner !== undefined && !isRoutePlanner(data.routePlanner))
+      || (data.playPlanner !== undefined && !isRoutePlanner(data.playPlanner))
+      || (data.escapeFeatures ?? false) !== this.escapeFeatures
+      || data.version !== this.featureSchemaVersion
+      || (currentNumGhosts !== undefined && data.numGhostsEncoded !== undefined
+        && data.numGhostsEncoded !== currentNumGhosts)) return false;
+    if (data.numGhostsEncoded !== undefined
+      && (!Number.isInteger(data.numGhostsEncoded) || data.numGhostsEncoded < 0)) return false;
+    const weights = data.weights?.[0];
+    if (!Array.isArray(data.weights) || data.weights.length !== 1
+      || !Array.isArray(weights) || weights.length !== this.w.length
+      || Array.from(weights).some((value) => !Number.isFinite(value) || !Number.isFinite(Math.fround(value)))) {
+      return false;
+    }
+    const hyper = data.hyper;
+    if (!hyper || typeof hyper !== 'object' || Array.isArray(hyper)
+      || ![hyper.alpha, hyper.gamma, hyper.epsilon, hyper.epsilonDecay, hyper.epsilonMin].every(Number.isFinite)
+      || Object.values(hyper).some((value) => value !== undefined && !Number.isFinite(value))) {
+      return false;
+    }
+
+    this.hyper = {
+      ...hyper,
       epsilon: this.hyper.epsilon,
       epsilonDecay: this.hyper.epsilonDecay,
       epsilonMin: this.hyper.epsilonMin,
       endgameEpsilon: this.hyper.endgameEpsilon,
       endgameBucketThreshold: this.hyper.endgameBucketThreshold,
     };
-    this.hyper = { ...data.hyper, ...liveExploration };
-    if (data.version !== FEATURE_SCHEMA_VERSION) {
-      console.warn(
-        `[LinearQLearningAgent] feature schema version ${data.version} != current ${FEATURE_SCHEMA_VERSION}. ` +
-        'Weights discarded — training from scratch.',
-      );
-      this.reset();
-      return false;
-    }
-
-    if (
-      currentNumGhosts !== undefined &&
-      data.numGhostsEncoded !== undefined &&
-      data.numGhostsEncoded !== currentNumGhosts
-    ) {
-      console.warn(
-        `[LinearQLearningAgent] numGhosts mismatch: policy was trained with ${data.numGhostsEncoded} ghost(s) ` +
-        `but env has ${currentNumGhosts}. Weights discarded — training from scratch.`,
-      );
-      this.reset();
-      return false;
-    }
-
-    // Load the shared weight vector (v4+ stores it as weights[0]).
+    // Earlier weight files and the frozen teacher used all legal actions.
+    this.routeGuard = data.routeGuard ?? false;
+    this.routePlanner = data.routePlanner ?? 'escape';
+    this.playPlanner = data.playPlanner ?? null;
     this.loadedNumGhosts = data.numGhostsEncoded ?? null;
     this.trainedNumGhosts = data.numGhostsEncoded ?? null;
-    if (data.weights?.[0]?.length === NUM_FEATURES) {
-      this.w.set(data.weights[0]);
-    }
+    this.w.set(weights);
+    this.discardPendingTransitions();
     // D9: the target isn't serialized — resync it to the loaded weights so
     // resumed training starts from "just synced" instead of a stale/zero
     // target fighting the freshly-loaded online weights.

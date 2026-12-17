@@ -1,12 +1,15 @@
 #!/bin/bash
 # Quick algorithm comparison: run both linear and tabular side-by-side for 30 min each
 # Usage: ./scripts/algorithm-compare.sh [durationMin=30]
+# Runs on Node 22 (scripts/lib/node22.sh). Exits 1 if either worker exits
+# nonzero or writes no summary.json.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_DIR"
+source "$SCRIPT_DIR/lib/node22.sh"
 
 # Parse duration arg
 DURATION=30
@@ -70,9 +73,16 @@ echo "Waiting for both workers to complete..."
 echo "  tail -F $OUT_BASE/*/bench.log to monitor"
 echo ""
 
-# Wait for both to finish
-for p in "${pids[@]}"; do
-  wait "$p" 2>/dev/null || true
+# Wait for both and keep each exit code (failed = nonzero or no summary).
+failed=()
+for i in "${!pids[@]}"; do
+  algo=${algorithms[$i]}
+  rc=0; wait "${pids[$i]}" || rc=$?
+  if [[ $rc -ne 0 || ! -s "$OUT_BASE/$algo/summary.json" ]]; then
+    failed+=("$algo")
+    echo "[FAILED] $algo (exit $rc); log: $OUT_BASE/$algo/bench.log" >&2
+    tail -n 5 "$OUT_BASE/$algo/bench.log" >&2 2>/dev/null || true
+  fi
 done
 
 # Print summary
@@ -101,3 +111,8 @@ for algo in "${algorithms[@]}"; do
     echo ""
   fi
 done
+
+if (( ${#failed[@]} > 0 )); then
+  echo "[algorithm-compare] failed: ${failed[*]}" >&2
+  exit 1
+fi

@@ -7,12 +7,16 @@
 #   worker-00-params.txt     actual params for worker-00
 #   ...
 #   results.txt              final summary
+#
+# Runs on Node 22 (scripts/lib/node22.sh). A worker counts as failed if it
+# exits nonzero or writes no summary.json; the sweep exits 1 if any failed.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_DIR"
+source "$SCRIPT_DIR/lib/node22.sh"
 
 # Parse args
 DURATION=30
@@ -116,9 +120,18 @@ echo "All $((${#pids[@]})) workers started"
 echo "Monitoring for $DURATION minutes..."
 echo ""
 
-# Wait for all workers
-for p in "${pids[@]}"; do
-  wait "$p" 2>/dev/null || true
+# Wait for every worker and keep its exit code (failed = nonzero or no summary).
+declare -A worker_failed=()
+n_failed=0
+for i in "${!pids[@]}"; do
+  worker_id=$(printf '%02d' "$i")
+  rc=0; wait "${pids[$i]}" || rc=$?
+  if [[ $rc -ne 0 || ! -s "$OUT_BASE/worker-$worker_id/summary.json" ]]; then
+    worker_failed[$worker_id]=$rc
+    n_failed=$((n_failed + 1))
+    echo "[FAILED] worker-$worker_id (exit $rc); log: $OUT_BASE/worker-$worker_id/bench.log" >&2
+    tail -n 5 "$OUT_BASE/worker-$worker_id/bench.log" >&2 2>/dev/null || true
+  fi
 done
 
 echo ""
@@ -142,10 +155,12 @@ echo ""
     worker_id=$(printf '%02d' "$i")
     csv="$OUT_BASE/worker-$worker_id/episodes.csv"
 
-    if [[ -f "$csv" ]]; then
+    if [[ -n "${worker_failed[$worker_id]+x}" ]]; then
+      echo "$worker_id | FAILED (exit ${worker_failed[$worker_id]}); see worker-$worker_id/bench.log"
+    elif [[ -f "$csv" ]] && (( $(wc -l < "$csv") > 1 )); then
       lines=$(wc -l < "$csv")
       eps=$((lines - 1))
-      wins=$(grep "won" "$csv" | wc -l)
+      wins=$(grep -c "won" "$csv" || true)  # grep exits 1 on zero wins; pipefail would abort
       win_pct=$(awk "BEGIN {printf \"%.3f\", $wins*100/$eps}")
 
       # Get params
@@ -161,7 +176,7 @@ echo ""
         best_params=$params
       fi
     else
-      echo "$worker_id | (not yet complete)"
+      echo "$worker_id | FAILED (no episodes recorded)"
     fi
   done
 
@@ -174,5 +189,8 @@ echo ""
   echo "========================================="
 } | tee "$OUT_BASE/results.txt"
 
-cat "$OUT_BASE/results.txt"
+if (( n_failed > 0 )); then
+  echo "[hyperparam-sweep] $n_failed of ${#pids[@]} workers failed" >&2
+  exit 1
+fi
 

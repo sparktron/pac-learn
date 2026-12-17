@@ -9,8 +9,9 @@ const hours = (value: number): string => (value < 1 ? `${(value * 60).toFixed(1)
  * benchmark next door measures updates; this measures the whole loop, because
  * action selection runs `trainEvery` times more often and was never timed.
  */
-export function CnnTrainerSmokePanel(): JSX.Element {
+export function CnnTrainerSmokePanel({ onClose }: { onClose: () => void }): JSX.Element {
   const [backend, setBackend] = useState<TensorBackend>('webgl');
+  const [ghostIdentity, setGhostIdentity] = useState(false);
   const [totalSteps, setTotalSteps] = useState(256);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
@@ -27,6 +28,7 @@ export function CnnTrainerSmokePanel(): JSX.Element {
       setResult(await runCnnTrainerSmoke({
         backend,
         totalSteps,
+        observation: ghostIdentity ? 'heading-identity' : 'heading',
         onProgress: (done, total) => setProgress(`step ${done}/${total}`),
       }));
     } catch (caught) {
@@ -39,39 +41,55 @@ export function CnnTrainerSmokePanel(): JSX.Element {
 
   return (
     <div className="panel" data-testid="cnn-trainer-smoke">
-      <div className="panel-header"><span className="panel-title">T6 End-to-End Trainer Smoke</span></div>
-      <div className="panel-content">
-        <label>
-          Backend
-          <select
-            value={backend}
-            onChange={(event) => setBackend(event.target.value as TensorBackend)}
-            disabled={running}
-          >
-            <option value="webgl">WebGL</option>
-            <option value="webgpu">WebGPU (experimental training)</option>
-            <option value="cpu">CPU (portable baseline)</option>
-            <option value="wasm">WASM</option>
-          </select>
-        </label>
-        <label>
-          Steps
-          <input
-            type="number"
-            min={128}
-            max={2_048}
-            step={128}
-            value={totalSteps}
-            onChange={(event) => setTotalSteps(
-              Math.min(2_048, Math.max(128, Number(event.target.value) || 128)),
-            )}
-            disabled={running}
-          />
-        </label>
-        <button onClick={run} disabled={running}>
-          {running ? `Running… ${progress ?? ''}` : 'Run end-to-end smoke'}
-        </button>
+      <div className="panel-header">
+        <span className="panel-title">CNN Trainer Smoke</span>
+        <div className="panel-header-spacer" />
+        <button className="btn btn-outline" disabled={running} onClick={onClose}>Close CNN trainer smoke</button>
+      </div>
+      <div className="cnn-smoke-content">
+        <div className="cnn-smoke-controls">
+          <label>
+            Backend
+            <select
+              value={backend}
+              onChange={(event) => setBackend(event.target.value as TensorBackend)}
+              disabled={running}
+            >
+              <option value="webgl">WebGL</option>
+              <option value="webgpu">WebGPU (experimental training)</option>
+              <option value="cpu">CPU (portable baseline)</option>
+              <option value="wasm">WASM</option>
+            </select>
+          </label>
+          <label>
+            Steps
+            <input
+              type="number"
+              min={128}
+              max={2_048}
+              step={128}
+              value={totalSteps}
+              onChange={(event) => setTotalSteps(
+                Math.min(2_048, Math.max(128, Number(event.target.value) || 128)),
+              )}
+              disabled={running}
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={ghostIdentity}
+              onChange={(event) => setGhostIdentity(event.target.checked)}
+              disabled={running}
+            />
+            Ghost identity
+          </label>
+          <button onClick={run} disabled={running}>
+            {running ? `Running… ${progress ?? ''}` : 'Run end-to-end smoke'}
+          </button>
+        </div>
         <p>
+          Ghost heading is always included. Each run trains a fresh CNN on the classic board with two ghosts.
           Measures the real loop (encode → select → step → observe → periodic learn) and
           attributes wall time per phase. The fixed step budget keeps this diagnostic bounded;
           the gate projection uses the completed episodes&apos; mean length.
@@ -79,7 +97,7 @@ export function CnnTrainerSmokePanel(): JSX.Element {
         {result && (
           <>
             <p data-testid="smoke-headline">
-              backend={result.backend}; {result.steps} steps / {result.updates} batch-{result.batchSize} updates
+              {result.inputPlanes} input planes ({result.observation}) · {result.backend} · {result.steps} steps / {result.updates} batch-{result.batchSize} updates
               {' '}across {result.episodes} completed episodes in {result.wallClockSec.toFixed(1)}s ={' '}
               <strong>{result.stepsPerSec.toFixed(1)} steps/sec</strong>
             </p>

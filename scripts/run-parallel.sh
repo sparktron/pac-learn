@@ -90,6 +90,10 @@ if [[ -z "$DESC" ]]; then DESC="parallel"; fi
 # Otherwise 32 workers all crash with ENOENT and only the post-mortem
 # tells you why — and the merge step then chokes on the empty glob.
 for arg in "${PASS_ARGS[@]}"; do
+  if [[ "$arg" =~ ^-?-?algorithm= ]] && [[ "${arg#*=}" != tabular ]]; then
+    echo "[abort] Q-table merge workers require algorithm=tabular" >&2
+    exit 1
+  fi
   if [[ "$arg" == loadPolicy=* ]]; then
     policy_path="${arg#loadPolicy=}"
     if [[ ! -f "$policy_path" ]]; then
@@ -153,7 +157,9 @@ for i in $(seq 0 $((NUM_WORKERS - 1))); do
     seed=$((7 + i * 1000)) \
     reportEvery=120 \
     snapshotEvery=600 \
+    endgameCurriculum=0.90 \
     "${PASS_ARGS[@]}" \
+    algorithm=tabular \
     > "$log" 2>&1 &
   pids+=($!)
 done

@@ -5,6 +5,7 @@ type ViewMode = 'live' | 'heatmap' | 'qvalues';
 
 export interface EnvironmentPanelProps {
   /** Canvas the renderer draws into (owned by App so its effect can target it). */
+  playerLabel?: string;
   canvasRef: RefObject<HTMLCanvasElement>;
   /** Maze body — fullscreen target (N10: a ref, not a brittle querySelector). */
   mazeBodyRef: RefObject<HTMLDivElement>;
@@ -28,7 +29,7 @@ export interface EnvironmentPanelProps {
  * (its renderer effect targets canvasRef); this component only lays it out.
  */
 export function EnvironmentPanel({
-  canvasRef, mazeBodyRef, env, viewMode, setViewMode,
+  playerLabel, canvasRef, mazeBodyRef, env, viewMode, setViewMode,
   episodeCount, scatterPhase, numGhosts, maxEpisodeSteps, pacScore, ghostsEatenCombo,
 }: EnvironmentPanelProps): JSX.Element {
   const [canvasWidth, setCanvasWidth] = useState(0);
@@ -58,6 +59,7 @@ export function EnvironmentPanel({
         }}>⤢</button>
       </div>
 
+      {playerLabel && <div className="player-label">{playerLabel}{viewMode === 'qvalues' && ' · Q-values: active learner'}</div>}
       <div className="maze-body" ref={mazeBodyRef}>
         <div className="maze-vignette" />
         <div className="maze-stage">

@@ -51,6 +51,9 @@ export interface TelemetryPanelProps {
   lengths: number[];
   epsilons: number[];
   curEpsilon: number;
+  trainingWins: number;
+  greedyEval: { wins: number; games: number; episode: number; captures: number; timeouts: number } | null;
+  onEvaluate: () => void;
   timeRange: TimeRange;
   setTimeRange: (r: TimeRange) => void;
 }
@@ -63,7 +66,7 @@ export interface TelemetryPanelProps {
  * that actually moves), matching the original App behavior.
  */
 export function TelemetryPanel({
-  scores, lengths, epsilons, curEpsilon, timeRange, setTimeRange,
+  scores, lengths, epsilons, curEpsilon, trainingWins, greedyEval, onEvaluate, timeRange, setTimeRange,
 }: TelemetryPanelProps): JSX.Element {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const movAvg = useMemo(() => movingAverage(scores, 20), [scores.length]);
@@ -89,6 +92,16 @@ export function TelemetryPanel({
       </div>
 
       <div className="chart-stack">
+        <div className="chart-card">
+          <div>Exploratory training wins {trainingWins}/{scores.length}</div>
+          {greedyEval && (
+            <>
+              <div>Full-board greedy wins {greedyEval.wins}/{greedyEval.games} at episode {greedyEval.episode}</div>
+              <div>Captures {greedyEval.captures} · Timeouts {greedyEval.timeouts}</div>
+            </>
+          )}
+          <button type="button" className="time-pill" onClick={onEvaluate}>Evaluate 50 full-board games</button>
+        </div>
         <ChartCard
           title="Episode Score"
           color="#22c55e"

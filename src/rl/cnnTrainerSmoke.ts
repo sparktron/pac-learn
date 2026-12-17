@@ -18,8 +18,7 @@
  * selection into forward and readback, because `act()` ends in a GPU→CPU
  * transfer and the remedy differs completely depending on which term dominates.
  *
- * Development-only: reached via the query-gated panel, never bundled into a
- * production build.
+ * Loaded on demand from the browser's CNN trainer smoke panel.
  */
 import { PacmanEnvironment } from '../env/environment';
 import { SeededRng } from '../engine/prng';
@@ -28,6 +27,7 @@ import {
   CnnDqnAgent,
   encodeCnnState,
   type CnnDqnHyperParams,
+  type CnnObservation,
   type CnnTrainProfile,
 } from './cnnDqn';
 import { initializeTensorRuntime, tf, type TensorBackend } from './tfRuntime';
@@ -67,6 +67,8 @@ export interface GateProjection {
 
 export interface CnnTrainerSmokeResult {
   backend: string;
+  observation: CnnObservation;
+  inputPlanes: number;
   episodes: number;
   steps: number;
   updates: number;
@@ -96,6 +98,7 @@ export interface CnnTrainerSmokeResult {
 
 export interface CnnTrainerSmokeOptions {
   backend?: TensorBackend;
+  observation?: CnnObservation;
   /** Fixed work budget so a smoke cannot turn into several 1,000-step episodes. */
   totalSteps?: number;
   maxSteps?: number;
@@ -152,7 +155,7 @@ export const runCnnTrainerSmoke = async (
   }
 
   const backend = await initializeTensorRuntime(options.backend);
-  const agent = new CnnDqnAgent({ seed, ...options.hyper });
+  const agent = new CnnDqnAgent({ seed, ...options.hyper }, options.observation);
   const env = new PacmanEnvironment();
   env.setParams({ mazeId: 'pacman-classic', numGhosts: 2, maxEpisodeSteps: maxSteps });
   const rng = new SeededRng(seed);
@@ -174,13 +177,13 @@ export const runCnnTrainerSmoke = async (
     // not swamp the per-step measurement. The first training update remains
     // intentionally cold and profiled inside the timed loop.
     env.reset(seed);
-    await warmCnnInference(agent, encodeCnnState(env));
+    await warmCnnInference(agent, agent.encode(env));
 
     env.reset(rng.int(1_000_000));
     const startedAt = performance.now();
     while (steps < totalSteps) {
       const encodeStartedAt = performance.now();
-      const state = encodeCnnState(env);
+      const state = agent.encode(env);
       encodingMs += performance.now() - encodeStartedAt;
 
       const actStartedAt = performance.now();
@@ -193,7 +196,7 @@ export const runCnnTrainerSmoke = async (
       envMs += performance.now() - envStartedAt;
 
       const nextEncodeStartedAt = performance.now();
-      const nextState = encodeCnnState(env);
+      const nextState = agent.encode(env);
       encodingMs += performance.now() - nextEncodeStartedAt;
 
       const replayStartedAt = performance.now();
@@ -240,7 +243,7 @@ export const runCnnTrainerSmoke = async (
     // Forward/readback split, sampled after the loop so the model is warm.
     let forwardTotal = 0;
     let readbackTotal = 0;
-    const profileState = encodeCnnState(env);
+    const profileState = agent.encode(env);
     for (let sample = 0; sample < profileSamples; sample += 1) {
       const { forwardMs, readbackMs } = await agent.profileAct(profileState);
       forwardTotal += forwardMs;
@@ -273,6 +276,8 @@ export const runCnnTrainerSmoke = async (
 
     return {
       backend,
+      observation: agent.observation,
+      inputPlanes: agent.inputPlanes,
       episodes: completedEpisodes,
       steps,
       updates,

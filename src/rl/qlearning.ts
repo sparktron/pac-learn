@@ -179,8 +179,20 @@ export class QLearningAgent {
       return legalActions[Math.floor(random() * legalActions.length)] ?? legalActions[0];
     }
 
+    return this.actGreedy(obs, legalActions, random, tieBreak);
+  }
+
+  actGreedy(
+    obs: Observation,
+    legalActions: Action[],
+    random: () => number,
+    tieBreak: GreedyTieBreak = this.defaultEvalTieBreak,
+  ): Action {
+    if (legalActions.length === 0) return ACTIONS[0];
+
     const state = observationKey(obs);
-    const vals = this.values(state);
+    const vals = this.q.get(state);
+    if (!vals) return this.breakTie(legalActions, obs, state, random, tieBreak);
     let bestValue = -Infinity;
     for (const a of legalActions) if (vals[a] > bestValue) bestValue = vals[a];
     const bestActions = legalActions.filter((a) => vals[a] === bestValue);
@@ -265,6 +277,10 @@ export class QLearningAgent {
       const epsilonMinFloor = this.hyper.epsilonMinFloor ?? this.hyper.epsilonMin;
       this.hyper.epsilonMin = Math.max(epsilonMinFloor, this.hyper.epsilonMin * epsilonMinDecay);
     }
+  }
+
+  discardPendingTransitions(): void {
+    this.nStepBuffer.clear();
   }
 
   reset(): void {

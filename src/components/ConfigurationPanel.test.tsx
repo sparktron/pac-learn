@@ -10,6 +10,9 @@ afterEach(cleanup);
 const makeProps = (over: Partial<ConfigurationPanelProps> = {}): ConfigurationPanelProps => ({
   rewardPreset: 'default',
   onSaveParams: vi.fn(),
+  initialEpsilon: 0.5,
+  tuningSlots: [null, null, null], tuningStatus: '',
+  onSaveTuning: vi.fn(), onLoadTuning: vi.fn(), onEditHyper: vi.fn(),
   activeTab: 'environment',
   setActiveTab: vi.fn(),
   mode: 'ai',
@@ -27,7 +30,6 @@ const makeProps = (over: Partial<ConfigurationPanelProps> = {}): ConfigurationPa
   setRewardPreset: vi.fn(),
   setReward: vi.fn(),
   agent: new QLearningAgent({ alpha: 0.1, gamma: 0.99, epsilon: 0.5, epsilonDecay: 0.999, epsilonMin: 0.2 }),
-  requestRender: vi.fn(),
   trainingSpeed: 'normal',
   updateTrainingSpeed: vi.fn(),
   stepsPerFrame: 1,
