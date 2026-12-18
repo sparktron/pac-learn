@@ -8,7 +8,8 @@
  *
  * Before computing anything it refuses a malformed comparison: duplicate
  * training seeds, an empty or invalid panel, games that differ from the
- * reference arm's, or one checkpoint used for two training seeds of an arm.
+ * reference arm's, or one checkpoint used for two training seeds of an arm
+ * (by content hash when manifested, by path otherwise).
  * Games are paired by seed, never by position.
  *
  * Runs whose merged.json carries a manifest (src/bench/manifest.ts) are also
@@ -48,8 +49,10 @@ const arms = specs.map(spec => {
 const problems: string[] = [];
 for (const { label, runs } of arms) {
   for (const r of runs) problems.push(...checkGameRows(r.rows, `${label} seed ${r.seed}`));
-  const policies = runs.map(r => JSON.stringify(r.policy));
-  runs.forEach((r, i) => { if (r.policy !== undefined && policies.indexOf(policies[i]) !== i) problems.push(`${label} seed ${r.seed}: same checkpoint as seed ${runs[policies.indexOf(policies[i])].seed} (${policies[i]})`); });
+  // A manifest names the checkpoint by content, so a copy under another path
+  // is still caught; archived runs fall back to the policy path.
+  const keys = runs.map(r => r.manifest?.checkpoint?.sha256 ? `sha256 ${r.manifest.checkpoint.sha256}` : r.policy === undefined ? undefined : JSON.stringify(r.policy));
+  runs.forEach((r, i) => { if (keys[i] !== undefined && keys.indexOf(keys[i]) !== i) problems.push(`${label} seed ${r.seed}: same checkpoint as seed ${runs[keys.indexOf(keys[i])].seed} (${keys[i]})`); });
 }
 assertClean(problems, 'paired-arms-report: malformed panel');
 const reference = arms[0].runs[0].rows;

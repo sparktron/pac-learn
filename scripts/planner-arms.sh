@@ -16,14 +16,20 @@ seeds=${*:-31 43 59 71 89}
 declare -A arm=([A]=escape [B]=verified [C]=endgame [D]=verified-endgame)
 vnode() { node ./node_modules/vite-node/dist/cli.mjs "$@"; }
 mkdir -p "$out/eval"
+# Check every existing run before launching anything, so a bad run never
+# leaves training jobs running after the script has exited.
+declare -A reuse=()
 for a in A B C D; do for s in $seeds; do
   run="$out/$a-$s"
   if [[ -e "$run/policy-latest.json" || -e "$run/summary.json" ]]; then
     vnode scripts/check-run.ts -- "$run" "$steps" "$s" linear "${arm[$a]}" || {
       echo "[planner-arms] $run holds a run with other settings or an unfinished one; move it or use another OUT_DIR" >&2; exit 1; }
-    echo "[planner-arms] reusing completed run $run"
-    continue
+    reuse[$a-$s]=1
   fi
+done; done
+for a in A B C D; do for s in $seeds; do
+  run="$out/$a-$s"
+  if [[ -n "${reuse[$a-$s]:-}" ]]; then echo "[planner-arms] reusing completed run $run"; continue; fi
   bg_launch "training $a-$s" "$out/$a-$s.log" vnode scripts/overnight-bench.ts -- algorithm=linear routePlanner=${arm[$a]} \
     seed=$s trainingSteps=$steps evalEvery=0 snapshotEvery=0 outDir="$run"
 done; done
