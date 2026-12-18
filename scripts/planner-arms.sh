@@ -3,20 +3,38 @@
 # recipe) per arm and training seed, then 1,000 fresh frozen evaluations each.
 #   scripts/planner-arms.sh OUT_DIR EVAL_BASE [SEEDS...]
 # Arms: A=escape (baseline) B=verified C=endgame D=verified-endgame.
+# An existing run is reused only if it completed with these settings
+# (scripts/check-run.ts); otherwise the script stops rather than evaluate a
+# partial or stale policy. Any failed job makes the script exit 1.
 set -euo pipefail
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/node22.sh"
-# Wait for every background job; exit 1 if any failed (plain `wait` hides it).
-wait_all() { local pid bad=0; for pid in $(jobs -p); do wait "$pid" || bad=1; done; (( bad == 0 )) || { echo "[planner-arms] $1 failed; see logs in $out" >&2; exit 1; }; }
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$here/lib/node22.sh"
+source "$here/lib/jobs.sh"
+steps=250000
 out=$1 evalBase=$2; shift 2
 seeds=${*:-31 43 59 71 89}
 declare -A arm=([A]=escape [B]=verified [C]=endgame [D]=verified-endgame)
+vnode() { node ./node_modules/vite-node/dist/cli.mjs "$@"; }
 mkdir -p "$out/eval"
 for a in A B C D; do for s in $seeds; do
-  [ -f "$out/$a-$s/policy-latest.json" ] && continue
-  node ./node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- algorithm=linear routePlanner=${arm[$a]} \
-    seed=$s trainingSteps=250000 evalEvery=0 snapshotEvery=0 outDir="$out/$a-$s" > "$out/$a-$s.log" 2>&1 &
+  run="$out/$a-$s"
+  if [[ -e "$run/policy-latest.json" || -e "$run/summary.json" ]]; then
+    vnode scripts/check-run.ts -- "$run" "$steps" "$s" linear "${arm[$a]}" || {
+      echo "[planner-arms] $run holds a run with other settings or an unfinished one; move it or use another OUT_DIR" >&2; exit 1; }
+    echo "[planner-arms] reusing completed run $run"
+    continue
+  fi
+  bg_launch "training $a-$s" "$out/$a-$s.log" vnode scripts/overnight-bench.ts -- algorithm=linear routePlanner=${arm[$a]} \
+    seed=$s trainingSteps=$steps evalEvery=0 snapshotEvery=0 outDir="$run"
 done; done
-wait_all training
+bg_wait planner-arms || exit 1
 for a in A B C D; do for s in $seeds; do
-  scripts/planner-panel.sh "$out/eval/$a-$s" "$out/$a-$s/policy-latest.json" "${arm[$a]}" "$evalBase" 1000 4 >> "$out/eval/$a.log" 2>&1 &
-done; wait_all "evaluation of arm $a"; done
+  vnode scripts/check-run.ts -- "$out/$a-$s" "$steps" "$s" linear "${arm[$a]}" || exit 1
+done; done
+for a in A B C D; do
+  for s in $seeds; do
+    bg_launch "evaluation $a-$s" "$out/eval/$a-$s.log" \
+      scripts/planner-panel.sh "$out/eval/$a-$s" "$out/$a-$s/policy-latest.json" "${arm[$a]}" "$evalBase" 1000 4
+  done
+  bg_wait planner-arms || exit 1
+done

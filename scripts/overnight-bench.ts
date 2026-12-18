@@ -94,7 +94,7 @@
  *                          winRate / ... / panel (one row per panel per pass)
  *   summary.json           final summary including full config
  */
-import { mkdirSync, writeFileSync, appendFileSync, readFileSync, renameSync } from 'node:fs';
+import { mkdirSync, writeFileSync, appendFileSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
@@ -118,6 +118,7 @@ import { SeededRng } from '../src/engine/prng';
 import { isRoutePlanner } from '../src/env/survivalPlanner';
 import { DIRECTIONS, type Action } from '../src/engine/types';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
+import { buildManifest, environmentInfo, sha256 } from './lib/provenance';
 
 // ---------- arg parsing ----------
 const args = new Map<string, string>();
@@ -386,6 +387,9 @@ const episodesCsv = join(outDir, 'episodes.csv');
 const evalsCsv    = join(outDir, 'evals.csv');
 const policyPath  = join(outDir, 'policy-latest.json');
 const summaryPath = join(outDir, 'summary.json');
+// Written only when the run finishes, so a crashed run leaves none behind.
+const manifestPath = join(outDir, 'manifest.json');
+rmSync(manifestPath, { force: true });
 // Extended schema: pelletsLeft + termReason help diagnose 0% win rate by showing
 // whether the agent gets close to finishing or dies/times-out far from the goal.
 writeFileSync(episodesCsv, 'episode,score,length,epsilon,qTableSize,stepsPerSec,pelletsLeft,termReason\n');
@@ -509,14 +513,18 @@ let episodes = 0;
 let episodeStartedAt = startedAt;
 let totalWins = 0;  // # training episodes that ended in a win (pelletsLeft=0)
 
+let lastPolicy: { sha256: string; featureSchema: number | null } | null = null;
 const writePolicy = (): void => {
   // Atomic write: serialize to a tmp file then rename. A SIGKILL during the
   // serial write of a 10MB+ JSON would leave a truncated policy-latest.json
   // that merge-policies.ts silently skips on JSON.parse failure — and you'd
   // never know a worker had been dropped from the merge.
   const tmp = `${policyPath}.tmp`;
-  writeFileSync(tmp, JSON.stringify(agent.serialize(mazeId, numGhosts), null, 2));
+  const policy = agent.serialize(mazeId, numGhosts);
+  const json = JSON.stringify(policy, null, 2);
+  writeFileSync(tmp, json);
   renameSync(tmp, policyPath);
+  lastPolicy = { sha256: sha256(json), featureSchema: policy.algorithm === 'linear-qlearning' ? policy.version : null };
 };
 
 const getAgentSize = (): number => {
@@ -528,6 +536,17 @@ const getAgentSize = (): number => {
   }
 };
 
+const runConfig = () => ({ algorithm, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) });
+
+const writeManifest = (reason: string): void => {
+  if (!lastPolicy) return;
+  writeFileSync(manifestPath, JSON.stringify(buildManifest({
+    kind: 'train', environment: environmentInfo(env.params), featureSchema: lastPolicy.featureSchema,
+    config: runConfig(), seed, games: null,
+    checkpoint: { path: policyPath, sha256: lastPolicy.sha256 }, status: { reason, totalSteps },
+  }), null, 2) + '\n');
+};
+
 const writeSummary = (reason: string): void => {
   const scores = trainer.stats.episodeScores;
   const lens   = trainer.stats.episodeLengths;
@@ -535,7 +554,7 @@ const writeSummary = (reason: string): void => {
   const mean   = (arr: number[]): number => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
   writeFileSync(summaryPath, JSON.stringify({
     reason,
-    config: { algorithm, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) },
+    config: runConfig(),
     elapsedSec: (Date.now() - startedAt) / 1000,
     episodes,
     totalSteps,
@@ -885,6 +904,7 @@ const finishRun = (reason: 'completed' | 'SIGINT' | 'SIGTERM'): void => {
   writePolicy();
   if (evalEvery > 0 && lastEvalStep !== totalSteps) evaluateCheckpoint();
   writeSummary(reason);
+  writeManifest(reason);
   if (reason !== 'completed') process.exitCode = 0;
   console.log(`[done] episodes=${episodes} steps=${totalSteps} elapsed=${((Date.now() - startedAt) / 1000).toFixed(0)}s`);
   console.log(`[done] policy: ${policyPath}`);
