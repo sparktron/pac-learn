@@ -16,7 +16,7 @@ import { isRoutePlanner, STALL, SURVIVAL } from '../src/env/survivalPlanner';
 import { assertClean, checkGameSeeds } from '../src/bench/integrity';
 import { LINEAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
 import { LinearQLearningAgent, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
-import { buildManifest, environmentInfo, gameRange, sha256 } from './lib/provenance';
+import { buildManifest, codeProvenance, environmentInfo, gameRange, sha256 } from './lib/provenance';
 
 // Experiment overrides: --survival mode,depth,samples,budget[,radius]  --stall steps
 const argv = process.argv.slice(2);
@@ -34,6 +34,7 @@ if (!output || !policyPath || !(planner === 'none' || isRoutePlanner(planner)) |
 const seeds = extra.length ? extra.map(Number) : Array.from({ length: games }, (_, i) => base + i);
 // SeededRng keeps the low 32 bits, so a larger seed would silently replay another game.
 assertClean(checkGameSeeds(seeds, 'game seeds'), 'planner-eval');
+codeProvenance(); // snapshot the code this process loaded, before the games run
 
 const policyText = readFileSync(policyPath, 'utf8');
 const file: SerializedLinearPolicy = JSON.parse(policyText);

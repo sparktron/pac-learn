@@ -18,6 +18,8 @@ let cached: RunManifest['code'] | undefined;
  * untracked files (contents up to 8 MiB each; larger ones by path and size).
  * Ignored files such as bench-out/ are left out.
  */
+/** Call at startup so the manifest describes the code the process loaded,
+ * not whatever the checkout holds when the run finishes. */
 export const codeProvenance = (): RunManifest['code'] => {
   if (cached) return cached;
   try {

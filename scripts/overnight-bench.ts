@@ -118,7 +118,7 @@ import { SeededRng } from '../src/engine/prng';
 import { isRoutePlanner } from '../src/env/survivalPlanner';
 import { DIRECTIONS, type Action } from '../src/engine/types';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
-import { buildManifest, environmentInfo, sha256 } from './lib/provenance';
+import { buildManifest, codeProvenance, environmentInfo, sha256 } from './lib/provenance';
 
 // ---------- arg parsing ----------
 const args = new Map<string, string>();
@@ -390,6 +390,8 @@ const summaryPath = join(outDir, 'summary.json');
 // Written only when the run finishes, so a crashed run leaves none behind.
 const manifestPath = join(outDir, 'manifest.json');
 rmSync(manifestPath, { force: true });
+// Snapshot the code now: a checkout edited during a long run must not be credited with it.
+codeProvenance();
 // Extended schema: pelletsLeft + termReason help diagnose 0% win rate by showing
 // whether the agent gets close to finishing or dies/times-out far from the goal.
 writeFileSync(episodesCsv, 'episode,score,length,epsilon,qTableSize,stepsPerSec,pelletsLeft,termReason\n');
