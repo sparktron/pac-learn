@@ -4293,3 +4293,83 @@ the real alternatives before relying on it. Here the strong planners erase most
 of the differences between weight vectors, so outcomes are weak evidence of
 which weights were used. That also matters for phase 2's claim that
 training-seed variation is small.
+
+## 2026-12-20 — Separate training and play action sets, including none (phase 2A, part 1)
+
+**Context.** Phase 2 of `ML_REVIEW_2026-12-17.md` compares arms that differ in
+what the policy may choose from while training, and evaluates each one both
+unfiltered and with verified endgame. The agent had one `routeGuard` switch
+that gated both purposes, a training `routePlanner`, and an optional
+`playPlanner`. It could not express "train guarded, play unfiltered" or "train
+unfiltered, play guarded". Hypothesis: two explicit settings can replace the
+switch without changing the behavior of any existing file or bench flag.
+
+**Change.**
+
+- `src/rl/actionSets.ts` adds `ActionSet = 'none' | RoutePlanner` and the
+  legacy mapping. With the guard off, both purposes use every legal move. With
+  it on, training uses `routePlanner` and play uses `playPlanner ??
+  routePlanner`.
+- `LinearQLearningAgent` holds `trainActions` and `playActions`. It writes
+  them as a pair and no longer writes the legacy fields. On load,
+  `loadedActionSets` maps legacy files through the old rules. It rejects
+  half a pair, an unknown set, or a pair mixed with legacy fields, and a
+  rejected load leaves the agent unchanged.
+- `trainingController` adds `effectiveActions`. A filter applies only to the
+  linear agent and only where `supportsRouteGuard` holds. `guardedTraining`
+  (which selects TD clip 100) now depends on the training set alone.
+- `DEFAULT_TRAINING_PRESET` holds `trainActions: 'endgame'` and
+  `playActions: 'verified-endgame'`, with unchanged values. The GUI builds its
+  agent from them.
+- `overnight-bench.ts` accepts `trainActions=` and `playActions=` (`same`
+  allowed for play). The legacy flags still work but are refused alongside
+  the new ones. A tabular agent with a filter is refused, and so is an
+  explicitly requested filter in an unsupported environment. With
+  `loadPolicy`, the file's sets apply unless a flag overrides them.
+- The summary config records `trainActions` and `playActions`. The legacy keys
+  `routeGuard`, `routePlanner` and `playPlanner` are still written, because
+  `check-run` and earlier reports read them.
+
+**Validation.**
+
+- Unit tests:
+  - five legacy field combinations, plus both bundled policies, load with
+    their historical sets;
+  - all 25 train × play pairs round-trip with no legacy fields;
+  - malformed and mixed files are rejected;
+  - each purpose draws candidates from its own set, and `none` means the legal
+    moves.
+- 378 tests, tsc and lint pass.
+- Bench, 20k steps, 50 eval games, compared with the merged master (f6f6eea).
+  Weight hashes:
+
+| Run | Flags | Weights | Greedy wins |
+|---|---|---|---:|
+| master | `routePlanner=endgame` | 6f5d8284 | 50/50 |
+| branch | same legacy flag; new pair endgame/verified-endgame; no flags | 6f5d8284 | 50/50 |
+| master | `routeGuard=0` | 57ce3556 | 13/50 |
+| branch | `routeGuard=0`; `none/none` | 57ce3556 | 13/50 |
+| branch | train endgame, play none | 6f5d8284 | 0/50 |
+| branch | train none, play verified-endgame | 57ce3556 | 50/50 |
+
+**Surprise.** The guarded-trained weights win 0 of 50 games without the filter
+at play time, and the unguarded weights win all 50 with it. At 20k steps, play
+time decides nearly everything. This is one seed and 50 games, a smoke result
+and not evidence of the effect's size. It does show why phase 2 must report
+every arm under both play sets.
+
+**Limitation.** On load, a legacy flag starts from the nearest legacy form of
+the loaded sets. That form cannot express training with a filter and playing
+with `none`, so for example `routePlanner=escape` over a policy saved as
+endgame/none gives escape/escape. Use the new flags for new pairings.
+
+**Remaining 2A work.** Build the agent and environment from validated schema
+metadata before loading weights in the GUI and tools; handle incompatible
+mazes; add a GUI-controller versus bench parity test; separate warm starts
+from reproducible resumes; and add next-observation reuse with its own
+benchmark.
+
+**Lesson.** Replace a switch that gates several behaviors with one explicit
+setting per behavior. Keep the old switch as a read-only mapping, and prove
+the mapping with weight hashes from the previous code rather than only unit
+tests.

@@ -4,19 +4,28 @@ import { supportsRouteGuard } from '../env/escapeRoutes';
 import { PacmanEnvironment } from '../env/environment';
 import { type GreedyTieBreak, type QLearningAgent } from './qlearning';
 import { LinearQLearningAgent } from './linearQlearning';
+import type { ActionSet } from './actionSets';
 import { DEFAULT_TRAINING_PRESET, initializeTrainingEpisode } from './trainingPreset';
 
+/** The action set actually in force for a purpose: 'none' for the tabular
+ *  agent and when the environment cannot support a route filter. */
+export function effectiveActions(env: PacmanEnvironment, agent: QLearningAgent | LinearQLearningAgent,
+  purpose: 'train' | 'play'): ActionSet {
+  if (!(agent instanceof LinearQLearningAgent) || !supportsRouteGuard(env.params)) return 'none';
+  return purpose === 'play' ? agent.playActions : agent.trainActions;
+}
+
+/** True when training explores and bootstraps over a filtered action set. */
 export function guardedTraining(env: PacmanEnvironment, agent: QLearningAgent | LinearQLearningAgent): boolean {
-  return agent instanceof LinearQLearningAgent && agent.routeGuard && supportsRouteGuard(env.params);
+  return effectiveActions(env, agent, 'train') !== 'none';
 }
 
 /** Candidate actions. 'train' (exploration and the Bellman target) uses the
- *  agent's routePlanner; 'play' (greedy evaluation and watch) uses its
- *  playPlanner when set. */
+ *  agent's trainActions; 'play' (greedy evaluation and watch) its playActions. */
 export function policyActions(env: PacmanEnvironment, agent: QLearningAgent | LinearQLearningAgent,
   purpose: 'train' | 'play' = 'train'): Action[] {
-  if (!(agent instanceof LinearQLearningAgent && agent.routeGuard)) return env.getLegalActionIndices();
-  return env.getRouteActions(purpose === 'play' ? agent.playPlanner ?? agent.routePlanner : agent.routePlanner);
+  const set = effectiveActions(env, agent, purpose);
+  return set === 'none' ? env.getLegalActionIndices() : env.getRouteActions(set);
 }
 
 export interface TrainingStats {

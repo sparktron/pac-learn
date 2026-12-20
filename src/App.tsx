@@ -12,6 +12,7 @@ import { LinearQLearningAgent, type SerializedLinearPolicy } from './rl/linearQl
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from './rl/hyperDefaults';
 import { policyActions, TrainingController } from './rl/trainingController';
 import { DEFAULT_TRAINING_PRESET } from './rl/trainingPreset';
+import { describeActionSets } from './rl/actionSets';
 import type { GhostAIType } from './ghosts/ghostAi';
 import { safeNum, safeLocalGet, safeLocalSet } from './uiHelpers';
 import { TelemetryPanel } from './components/TelemetryPanel';
@@ -69,7 +70,7 @@ export default function App(): JSX.Element {
   );
   const agent = useMemo(
     () => (algorithm === 'linear'
-      ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, DEFAULT_TRAINING_PRESET.routeGuard, DEFAULT_TRAINING_PRESET.routePlanner, DEFAULT_TRAINING_PRESET.playPlanner)
+      ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, { train: DEFAULT_TRAINING_PRESET.trainActions, play: DEFAULT_TRAINING_PRESET.playActions })
       : new QLearningAgent(TABULAR_HYPER_DEFAULTS)),
     [algorithm],
   );
@@ -171,8 +172,8 @@ export default function App(): JSX.Element {
 
   const incompatibilities = incompatibleLookahead(params);
   const lookaheadCompatible = incompatibilities.length === 0;
-  const routeStatus = agent instanceof LinearQLearningAgent && agent.routeGuard
-    ? (supportsRouteGuard(params) ? ` · Route guard active (train ${agent.routePlanner}, play ${agent.playPlanner ?? agent.routePlanner})` : ' · Route guard off for these settings')
+  const routeStatus = agent instanceof LinearQLearningAgent && (agent.trainActions !== 'none' || agent.playActions !== 'none')
+    ? (supportsRouteGuard(params) ? ` · Route guard active (${describeActionSets({ train: agent.trainActions, play: agent.playActions })})` : ' · Route guard off for these settings')
     : '';
   const changeMode = (next: typeof mode) => {
     if (next === mode) return;

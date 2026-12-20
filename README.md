@@ -62,9 +62,15 @@ scripts/planner-panel.sh bench-out/my-eval \
 
 Options:
 
-- `routePlanner=escape` reproduces the earlier recipe.
-- `playPlanner=same` evaluates with the training planner.
-- `routeGuard=0` is the unassisted control.
+- `trainActions=<none|escape|verified|endgame|verified-endgame>` sets the
+  candidate actions for training (exploration and the Bellman target).
+  `none` means every legal move.
+- `playActions=<same|none|planner>` sets the candidate actions for greedy
+  evaluation, independently of training.
+- `trainActions=none playActions=none` is the unassisted control.
+  `trainActions=escape playActions=escape` reproduces the earlier recipe.
+- The legacy flags `routeGuard`, `routePlanner` and `playPlanner` still work,
+  with their old meaning, but cannot be combined with the new pair.
 
 `scripts/planner-arms.sh` reruns the controlled comparison. Then
 `scripts/planner-arms-report.ts` produces the paired tables. See

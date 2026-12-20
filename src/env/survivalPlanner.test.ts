@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import { directionToAction } from '../engine/types';
 import { PacmanEnvironment } from './environment';
-import { isRoutePlanner, pelletProgressActions, ROUTE_PLANNERS, STALL, SURVIVAL, threatWithin } from './survivalPlanner';
+import { isRoutePlanner, pelletProgressActions, ROUTE_PLANNERS, STALL, SURVIVAL, threatWithin, type RoutePlanner } from './survivalPlanner';
 import { LinearQLearningAgent } from '../rl/linearQlearning';
 import { LINEAR_HYPER_DEFAULTS } from '../rl/hyperDefaults';
-import { policyActions } from '../rl/trainingController';
+import { guardedTraining, policyActions } from '../rl/trainingController';
+import type { ActionSet } from '../rl/actionSets';
 import endgamePolicy from '../../policies/linear-endgame-seed31.json';
 import routePolicy from '../../policies/linear-route-seed7.json';
 
@@ -120,74 +121,82 @@ describe('route planners', () => {
   });
 });
 
-describe('route planner persistence', () => {
-  const agent = () => new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, true, 'endgame');
+describe('action set persistence', () => {
+  const guarded = (train: ActionSet = 'endgame', play: ActionSet = train) =>
+    new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, { train, play });
+  // A file as written before Dec 20 2026: the legacy guard fields only.
+  const legacyFile = (fields: { routeGuard?: boolean; routePlanner?: RoutePlanner; playPlanner?: RoutePlanner }) => {
+    const { trainActions: _t, playActions: _p, ...rest } = guarded().serialize('pacman-classic', 2);
+    return { ...rest, ...fields };
+  };
+  const sets = (a: LinearQLearningAgent) => [a.trainActions, a.playActions];
 
-  test('policies saved before planners existed load with the escape guard', () => {
-    const saved = agent().serialize('pacman-classic', 2);
-    delete saved.routePlanner;
-    const loaded = agent();
-    expect(loaded.load(saved, 2)).toBe(true);
-    expect(loaded.routePlanner).toBe('escape');
-  });
-
-  test('planner round-trips, invalid values are rejected and reset restores the default', () => {
-    const a = agent();
-    a.routePlanner = 'verified-endgame';
-    const saved = a.serialize('pacman-classic', 2);
-    const b = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, true);
-    expect(b.load(saved, 2)).toBe(true);
-    expect(b.routePlanner).toBe('verified-endgame');
-    expect(b.load({ ...saved, routePlanner: 'oracle' as never }, 2)).toBe(false);
+  test('legacy files keep their behavior', () => {
+    const b = guarded();
+    const cases: Array<[Parameters<typeof legacyFile>[0], ActionSet[]]> = [
+      [{}, ['none', 'none']], // before the guard: every legal move
+      [{ routeGuard: false, routePlanner: 'endgame', playPlanner: 'verified' }, ['none', 'none']],
+      [{ routeGuard: true }, ['escape', 'escape']], // before planners existed
+      [{ routeGuard: true, routePlanner: 'endgame' }, ['endgame', 'endgame']],
+      [{ routeGuard: true, routePlanner: 'endgame', playPlanner: 'verified-endgame' }, ['endgame', 'verified-endgame']],
+    ];
+    for (const [fields, expected] of cases) {
+      expect(b.load(legacyFile(fields), 2)).toBe(true);
+      expect(sets(b)).toEqual(expected);
+    }
+    expect(b.load(legacyFile({ routeGuard: true, routePlanner: 'oracle' as never }), 2)).toBe(false);
+    expect(b.load(legacyFile({ routeGuard: 'yes' as never }), 2)).toBe(false);
     expect(isRoutePlanner('oracle')).toBe(false);
-    b.reset();
-    expect(b.routePlanner).toBe('escape');
-  });
-
-  test('training, bootstrap and watch use the agent planner', () => {
-    const env = endgameBoard();
-    env.stepCount = 300;
-    const a = agent();
-    expect(policyActions(env, a)).toEqual(env.getRouteActions('endgame'));
-    a.routeGuard = false;
-    expect(policyActions(env, a)).toEqual(env.getLegalActionIndices());
-  });
-
-  test('greedy play uses playPlanner while training keeps routePlanner', () => {
-    const env = endgameBoard();
-    env.stepCount = 300; // stalled since step 0, so endgame routing differs
-    expect(env.getRouteActions('endgame')).not.toEqual(env.getRouteActions('escape'));
-    const a = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, true, 'escape', 'endgame');
-    expect(policyActions(env, a)).toEqual(env.getRouteActions('escape'));
-    expect(policyActions(env, a, 'train')).toEqual(env.getRouteActions('escape'));
-    expect(policyActions(env, a, 'play')).toEqual(env.getRouteActions('endgame'));
-    a.playPlanner = null;
-    expect(policyActions(env, a, 'play')).toEqual(env.getRouteActions('escape'));
   });
 
   test('bundled policies load with their recorded planners', () => {
-    const b = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, true);
+    const b = guarded();
     expect(b.load(endgamePolicy as never, 2)).toBe(true);
-    expect([b.routeGuard, b.routePlanner, b.playPlanner]).toEqual([true, 'endgame', 'verified-endgame']);
+    expect(sets(b)).toEqual(['endgame', 'verified-endgame']);
     expect(b.load(routePolicy as never, 2)).toBe(true);
-    expect([b.routeGuard, b.routePlanner, b.playPlanner]).toEqual([true, 'escape', null]);
+    expect(sets(b)).toEqual(['escape', 'escape']);
   });
 
-  test('playPlanner persists, is omitted when unset and old files play with routePlanner', () => {
-    const a = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, true, 'endgame', 'verified-endgame');
-    const saved = a.serialize('pacman-classic', 2);
-    expect(saved.playPlanner).toBe('verified-endgame');
-    const b = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, true);
-    expect(b.load(saved, 2)).toBe(true);
-    expect([b.routePlanner, b.playPlanner]).toEqual(['endgame', 'verified-endgame']);
-    expect(b.load({ ...saved, playPlanner: 'oracle' as never }, 2)).toBe(false);
-    const old = { ...saved };
-    delete old.playPlanner;
-    expect(b.load(old, 2)).toBe(true);
-    expect(b.playPlanner).toBeNull();
-    expect('playPlanner' in b.serialize('pacman-classic', 2)).toBe(false);
-    a.playPlanner = 'escape';
-    a.reset();
-    expect(a.playPlanner).toBe('verified-endgame');
+  test('every pair round-trips, including none for either purpose, without legacy fields', () => {
+    const all: ActionSet[] = ['none', ...ROUTE_PLANNERS];
+    for (const train of all) for (const play of all) {
+      const saved = guarded(train, play).serialize('pacman-classic', 2);
+      expect(saved).toMatchObject({ trainActions: train, playActions: play });
+      expect(['routeGuard', 'routePlanner', 'playPlanner'].filter(k => k in saved)).toEqual([]);
+      const b = guarded('escape', 'verified');
+      expect(b.load(saved, 2)).toBe(true);
+      expect(sets(b)).toEqual([train, play]);
+    }
+  });
+
+  test('malformed or ambiguous action sets are rejected and leave the agent unchanged', () => {
+    const saved = guarded('endgame', 'none').serialize('pacman-classic', 2);
+    const b = guarded('escape', 'verified');
+    expect(b.load({ ...saved, playActions: 'oracle' as never }, 2)).toBe(false);
+    expect(b.load({ ...saved, playActions: undefined }, 2)).toBe(false); // half a pair
+    expect(b.load({ ...saved, routeGuard: true }, 2)).toBe(false); // explicit pair mixed with legacy
+    expect(sets(b)).toEqual(['escape', 'verified']);
+    b.trainActions = 'none';
+    b.reset();
+    expect(sets(b)).toEqual(['escape', 'verified']);
+  });
+
+  test('training and greedy play each use their own set, and none means every legal move', () => {
+    const env = endgameBoard();
+    env.stepCount = 300; // stalled since step 0, so endgame routing differs
+    const legal = env.getLegalActionIndices();
+    expect(env.getRouteActions('endgame')).not.toEqual(env.getRouteActions('escape'));
+    expect(env.getRouteActions('endgame')).not.toEqual(legal);
+    const a = guarded('escape', 'endgame');
+    expect(policyActions(env, a)).toEqual(env.getRouteActions('escape'));
+    expect(policyActions(env, a, 'play')).toEqual(env.getRouteActions('endgame'));
+    expect(guardedTraining(env, a)).toBe(true);
+    const playUnfiltered = guarded('endgame', 'none');
+    expect(policyActions(env, playUnfiltered, 'train')).toEqual(env.getRouteActions('endgame'));
+    expect(policyActions(env, playUnfiltered, 'play')).toEqual(legal);
+    const trainUnfiltered = guarded('none', 'verified-endgame');
+    expect(policyActions(env, trainUnfiltered, 'train')).toEqual(legal);
+    expect(policyActions(env, trainUnfiltered, 'play')).toEqual(env.getRouteActions('verified-endgame'));
+    expect(guardedTraining(env, trainUnfiltered)).toBe(false);
   });
 });

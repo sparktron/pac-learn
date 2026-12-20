@@ -9,12 +9,17 @@
  *     tabular: discrete Q-table with bucketed state features (~120k states)
  *     linear:  linear approximation with continuous distance features (9 weights)
  *   tdClip=<f>             linear TD error cap (100 with route guard, otherwise 0 = off)
- *   routeGuard=<0|1>       linear route filter (default on with compatible settings)
- *   routePlanner=<escape|verified|endgame|verified-endgame> refinement of the
- *                          route filter (default: DEFAULT_TRAINING_PRESET.routePlanner)
- *   playPlanner=<same|escape|verified|endgame|verified-endgame> planner for
- *                          greedy evaluation only; training keeps routePlanner
- *                          (default: DEFAULT_TRAINING_PRESET.playPlanner)
+ *   trainActions=<none|escape|verified|endgame|verified-endgame> candidate
+ *                          actions for exploration and the Bellman target;
+ *                          none = every legal move (linear default:
+ *                          DEFAULT_TRAINING_PRESET.trainActions; tabular: none)
+ *   playActions=<same|none|escape|verified|endgame|verified-endgame> candidate
+ *                          actions for greedy evaluation; same = trainActions
+ *                          (linear default: DEFAULT_TRAINING_PRESET.playActions)
+ *   With loadPolicy, the policy's own sets apply unless a flag overrides them.
+ *   Legacy flags, not combinable with the two above (their old meaning:
+ *   routeGuard=0 means none for both purposes):
+ *   routeGuard=<0|1> routePlanner=<planner> playPlanner=<same|planner>
  *   corridorExitFeature=<0|1> experimental tenth linear feature (default: 0)
  *   escapeFeatures=<0|1>   five per-action escape-route linear features
  *                          (ML_INDEPENDENCE_PLAN §1; default: 0)
@@ -110,7 +115,8 @@ import {
   extractFeatures,
   type SerializedLinearPolicy,
 } from '../src/rl/linearQlearning';
-import { guardedTraining, policyActions, TrainingController } from '../src/rl/trainingController';
+import { effectiveActions, guardedTraining, policyActions, TrainingController } from '../src/rl/trainingController';
+import { describeActionSets, fromLegacy, isActionSet, NO_ACTION_FILTER, toLegacy, type ActionSets } from '../src/rl/actionSets';
 import { inferTermReason, percentile } from '../src/rl/benchMetrics';
 import { REWARD_PRESETS, type RewardConfig } from '../src/rl/rewardPresets';
 import { DEFAULT_TRAINING_PRESET, initializeTrainingEpisode } from '../src/rl/trainingPreset';
@@ -229,15 +235,34 @@ if (algorithmName !== 'tabular' && algorithmName !== 'linear') {
   process.exit(1);
 }
 const algorithm = algorithmName as 'tabular' | 'linear';
-const routeFlag = arg('routeGuard', algorithm === 'linear' && DEFAULT_TRAINING_PRESET.routeGuard ? '1' : '0');
-if (!['0', '1'].includes(routeFlag) || (routeFlag === '1' && algorithm !== 'linear')) {
-  throw new Error('routeGuard must be 0 or 1 and requires linear when enabled');
+const defaultActionSets: ActionSets = algorithm === 'linear'
+  ? { train: DEFAULT_TRAINING_PRESET.trainActions, play: DEFAULT_TRAINING_PRESET.playActions } : NO_ACTION_FILTER;
+const legacyFlags = ['routeGuard', 'routePlanner', 'playPlanner'].filter(k => args.has(k));
+const newFlags = ['trainActions', 'playActions'].filter(k => args.has(k));
+if (legacyFlags.length && newFlags.length) throw new Error(`${legacyFlags.join(', ')} cannot be combined with ${newFlags.join(', ')}`);
+/** The sets the flags ask for, on top of `base` (the defaults, or a loaded policy's sets). */
+const requestedActionSets = (base: ActionSets): ActionSets => {
+  if (legacyFlags.length) {
+    const old = toLegacy(base);
+    const guard = arg('routeGuard', old.routeGuard ? '1' : '0');
+    if (!['0', '1'].includes(guard)) throw new Error('routeGuard must be 0 or 1');
+    const routePlanner = arg('routePlanner', old.routePlanner);
+    if (!isRoutePlanner(routePlanner)) throw new Error('routePlanner must be escape, verified, endgame or verified-endgame');
+    const playPlanner = arg('playPlanner', old.playPlanner ?? 'same');
+    if (playPlanner !== 'same' && !isRoutePlanner(playPlanner)) throw new Error('playPlanner must be same or a route planner');
+    return fromLegacy({ routeGuard: guard === '1', routePlanner, playPlanner: playPlanner === 'same' ? null : playPlanner });
+  }
+  const train = arg('trainActions', base.train);
+  if (!isActionSet(train)) throw new Error('trainActions must be none, escape, verified, endgame or verified-endgame');
+  const playArg = arg('playActions', base.play);
+  const play = playArg === 'same' ? train : playArg;
+  if (!isActionSet(play)) throw new Error('playActions must be same, none, escape, verified, endgame or verified-endgame');
+  return { train, play };
+};
+const initialActionSets = requestedActionSets(defaultActionSets);
+if (algorithm !== 'linear' && (initialActionSets.train !== 'none' || initialActionSets.play !== 'none')) {
+  throw new Error('action sets other than none require algorithm=linear');
 }
-const routePlanner = arg('routePlanner', DEFAULT_TRAINING_PRESET.routePlanner);
-if (!isRoutePlanner(routePlanner)) throw new Error('routePlanner must be escape, verified, endgame or verified-endgame');
-const playPlannerArg = arg('playPlanner', DEFAULT_TRAINING_PRESET.playPlanner ?? 'same');
-if (playPlannerArg !== 'same' && !isRoutePlanner(playPlannerArg)) throw new Error('playPlanner must be same or a route planner');
-const playPlanner = playPlannerArg === 'same' ? null : playPlannerArg;
 const corridorFlag = arg('corridorExitFeature', '0');
 if (!['0', '1'].includes(corridorFlag) || (corridorFlag === '1' && algorithm !== 'linear')) {
   console.error('[abort] corridorExitFeature must be 0 or 1 and requires algorithm=linear when enabled');
@@ -437,7 +462,7 @@ if (algorithm === 'linear') {
     lambda: 0, // L2 regularization off by default
     targetSyncSteps,
     nStep,
-  }, corridorExitFeature, routeFlag === '1', routePlanner, playPlanner, escapeFeatures);
+  }, corridorExitFeature, initialActionSets, escapeFeatures);
 } else {
   agent = new QLearningAgent({
     alpha, gamma, epsilon, epsilonDecay, epsilonMin,
@@ -471,9 +496,11 @@ if (loadPath) {
     console.error(`[abort] policy ${loadPath} is incompatible with the selected algorithm/environment`);
     process.exit(1);
   }
-  if (agent instanceof LinearQLearningAgent && args.has('routeGuard')) agent.routeGuard = routeFlag === '1';
-  if (agent instanceof LinearQLearningAgent && args.has('routePlanner')) agent.routePlanner = routePlanner;
-  if (agent instanceof LinearQLearningAgent && args.has('playPlanner')) agent.playPlanner = playPlanner;
+  if (agent instanceof LinearQLearningAgent && (legacyFlags.length || newFlags.length)) {
+    const sets = requestedActionSets({ train: agent.trainActions, play: agent.playActions });
+    agent.trainActions = sets.train;
+    agent.playActions = sets.play;
+  }
   // BUG FIX: agent.load() replaces hyper with the saved policy's hyper, so CLI
   // overrides (eps/epsDecay/epsMin/alpha/gamma) were silently discarded. This
   // made run2-resume and run3-explore produce byte-identical evals despite
@@ -498,10 +525,16 @@ if (loadPath) {
 const routeGuard = guardedTraining(env, agent);
 const tdClip = num('tdClip', routeGuard ? DEFAULT_TRAINING_PRESET.guardedTdClip : 0);
 if (tdClip < 0 || (tdClip > 0 && algorithm !== 'linear')) throw new Error('tdClip must be nonnegative and requires linear');
-if (args.get('routeGuard') === '1' && !routeGuard) throw new Error('Unsupported routeGuard environment');
-const plannerName = routeGuard && agent instanceof LinearQLearningAgent ? agent.routePlanner : null;
-const playPlannerName = routeGuard && agent instanceof LinearQLearningAgent ? agent.playPlanner ?? agent.routePlanner : null;
-console.log(`[init] routeGuard=${routeGuard} routePlanner=${plannerName} playPlanner=${playPlannerName} tdClip=${tdClip}`);
+const actionSets: ActionSets = { train: effectiveActions(env, agent, 'train'), play: effectiveActions(env, agent, 'play') };
+if (agent instanceof LinearQLearningAgent && (legacyFlags.length || newFlags.length)
+  && (actionSets.train !== agent.trainActions || actionSets.play !== agent.playActions)) {
+  throw new Error(`Route filters are unsupported in this environment; requested ${describeActionSets({ train: agent.trainActions, play: agent.playActions })}`);
+}
+// Legacy summary keys, still read by check-run and earlier reports: the
+// training planner (null when training is unfiltered) and the play planner.
+const plannerName = actionSets.train === 'none' ? null : actionSets.train;
+const playPlannerName = actionSets.play === 'none' ? null : actionSets.play;
+console.log(`[init] trainActions=${actionSets.train} playActions=${actionSets.play} tdClip=${tdClip}`);
 const trainer = new TrainingController(env, agent);
 trainer.setSeed(seed);
 
@@ -538,7 +571,7 @@ const getAgentSize = (): number => {
   }
 };
 
-const runConfig = () => ({ algorithm, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) });
+const runConfig = () => ({ algorithm, trainActions: actionSets.train, playActions: actionSets.play, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) });
 
 const writeManifest = (reason: string): void => {
   if (!lastPolicy) return;
