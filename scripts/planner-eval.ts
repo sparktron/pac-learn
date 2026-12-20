@@ -41,7 +41,7 @@ const file: SerializedLinearPolicy = JSON.parse(policyText);
 const env = new PacmanEnvironment();
 if (file.escapeFeatures) env.setParams({ escapeFeatures: true });
 if (!supportsRouteGuard(env.params)) throw new Error('Unsupported environment');
-const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, false, 'escape', null, file.escapeFeatures === true);
+const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, undefined, file.escapeFeatures === true);
 if (file.algorithm !== 'linear-qlearning' || !agent.load(file, 2)) throw new Error('Incompatible policy ' + policyPath);
 
 const BUCKET_US = 10, BUCKETS = 2000;
