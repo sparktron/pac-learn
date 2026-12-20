@@ -2284,3 +2284,80 @@ done
 node ./node_modules/vite-node/dist/cli.mjs scripts/paired-arms-report.ts -- $O/report-175M-ve-vs-E.md 31,43,59,71,89 \
   "armE=$O/eval175-ve/E-{s}:bench-out/planner/arms/C-{s}" "guardFree=$O/eval175-ve/f0-{s}:$O/f0-{s}"
 ```
+
+## 2026-12-17 — Escape decision replay
+
+Revision `28c8da4`, Node 22.23.5, default Classic, two ghosts, 1,000 steps.
+Gate 1 f1, training seeds 31/43/59/71/89. Frozen greedy, full legal action set,
+ties seeded with game seed XOR 0xE0A1. Panels previously opened. The 153M
+replay covered captures only. The 174M replay covered all 5,000 outcomes.
+All selected outcomes matched the recorded step, terminal class and pellets left.
+
+A disagreement is a selected move outside the tied maximum-depth set. The
+windows include the capture decision. A survival counts a capture once if
+any disagreement in the window admitted a maximum-depth alternative that
+survived through the original capture tick. Branches copy the exact environment
+and post-decision tie stream, then continue the original greedy learner.
+The final alternative column tests any other legal move on the last tick.
+No inference uses the replayed future.
+
+| Panel | Train seed | Captures | Final alternative | Survive 4 | Survive 8 | Survive 16 |
+|---|---:|---:|---:|---:|---:|---:|
+| 153M | 31 | 82 | 8 | 32 | 47 | 79 |
+| 153M | 43 | 147 | 28 | 70 | 102 | 144 |
+| 153M | 59 | 149 | 19 | 63 | 99 | 144 |
+| 153M | 71 | 45 | 6 | 18 | 24 | 37 |
+| 153M | 89 | 70 | 9 | 16 | 39 | 59 |
+| 153M | All | 493 | 70 | 199 | 311 | 463 |
+| 174M | 31 | 80 | 11 | 30 | 55 | 74 |
+| 174M | 43 | 158 | 36 | 83 | 119 | 153 |
+| 174M | 59 | 173 | 29 | 89 | 123 | 163 |
+| 174M | 71 | 49 | 11 | 14 | 23 | 42 |
+| 174M | 89 | 73 | 12 | 21 | 45 | 63 |
+| 174M | All | 533 | 99 | 237 | 365 | 495 |
+
+| Panel | Unique game seeds captured | Disagreement in last 1 / 4 / 8 / 16 | Median left at capture | Captures with ≤20 left |
+|---|---:|---|---:|---:|
+| 153M | 400 | 0 / 233 / 367 / 476 | 52 | 34 |
+| 174M | 423 | 0 / 265 / 430 / 514 | 53 | 18 |
+
+| 174M outcome | Games | Games with disagreement | Disagreements | Steps |
+|---|---:|---:|---:|---:|
+| Clear | 4,464 | 4,426 | 62,436 | 2,217,684 |
+| Capture | 533 | 533 | 7,192 | 168,482 |
+| Timeout | 3 | 3 | 202 | 3,000 |
+
+On 174M, the numbers of games cleared by 0/1/2/3/4/5 of the five policies
+were 0/2/12/80/332/574. The archived 153M f1 rows, joined by training and
+game seed, gave the following changes when enabling the simple escape filter.
+
+| Unfiltered outcome | Filtered clear | Filtered capture | Filtered timeout |
+|---|---:|---:|---:|
+| Clear | 4,237 | 16 | 250 |
+| Capture | 467 | 3 | 23 |
+| Timeout | 2 | 0 | 2 |
+
+Separate bundled seed-31 rerun on the same 153M range with planner `none`
+gave 0 clears, 1,000 captures, 0 timeouts. Steps 12/13/14/15 accounted for
+532/448/19/1 captures. Matched weights and seeds against archived
+`bench-out/planner/arms/eval/E-31/merged.json` (verified-endgame, 999/0/1).
+
+Reproduce with the saved Gate 1 artifacts. Use a fresh output directory
+when repeating. Each JSON contains counts for one training seed.
+
+```bash
+set -eu
+source scripts/lib/node22.sh
+G=bench-out/indep/gate1
+O=bench-out/review-20261217
+mkdir -p "$O"
+for s in 31 43 59 71 89; do
+  for p in eval eval174; do
+    opts=()
+    if [[ $p == eval ]]; then opts=(captures-only); fi
+    node ./node_modules/vite-node/dist/cli.mjs scripts/review-escape-replay.ts -- \
+      "$G/f1-$s/policy-latest.json" "$G/$p/f1-$s/merged.json" "${opts[@]}" > "$O/$p-$s.json"
+  done
+done
+scripts/planner-panel.sh "$O/bundled-none" policies/linear-endgame-seed31.json none 153000000 1000 2
+```
