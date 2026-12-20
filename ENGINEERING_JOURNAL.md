@@ -3973,6 +3973,47 @@ the launchers read it, and engines states the matching floor.
 names one: CI, engines and the README. Otherwise CI keeps passing on a
 version nobody runs.
 
+## 2026-12-17 — Earlier escape decisions and benchmark integrity
+
+**Question.** If last-tick reactions are sufficient, most captures by the
+Gate 1 feature learner should have an immediately surviving legal move.
+If strict escape filtering is harmless, previously winning games should
+rarely become timeouts.
+
+**Method.** At `28c8da4`, Node 22.23.5, added the offline diagnostic
+`scripts/review-escape-replay.ts`. Replayed 493 captures on 153M and all
+5,000 outcomes on 174M from `bench-out/indep/gate1`. Tested one-action
+substitutions on exact forks during the last 16 moves, then resumed the
+frozen learner. Compared archived 153M filtered and unfiltered outcomes.
+Separately ran bundled seed 31 on 153M with all legal moves. The December
+17 entry in `test_history.md` records the commands and tables. Summaries
+are in `bench-out/review-20261217/{eval-*,eval174-*,bundled-none/}`.
+
+**Results and surprises.** All 5,493 selected replays matched. On 174M
+only 99/533 captures admitted a last-tick alternative, while an earlier
+maximum-depth substitution survived through the original capture in
+495/533. The 153M counts were 70/493 and 463/493. Yet 4,426/4,464 clears
+on 174M included a disagreement. On 153M the simple filter turned 250
+prior clears into timeouts. Bundled seed 31 lost 1,000/1,000 by step 15
+without assistance. The archived assisted run cleared 999 on those games.
+
+**Independent checks.** The `planner-arms.sh` wait helper returned success
+after a child exited 7 before PID enumeration (subshell with a 0.1 s delay).
+A one-row reference and a two-row candidate in `paired-arms-report.ts`
+produced a zero paired difference despite 100% versus 50% aggregate rates.
+See `bench-out/review-20261217/{ref,extra,malformed.md}`. These are synthetic
+failure cases. The reviewed archived game ranges were complete.
+All 340 unit tests passed. Both TypeScript checks and lint on the diagnostic
+passed.
+
+**Decision and lesson.** Preserve the existing production recipe. No tuning
+winner was selected. Prioritize benchmark checks and matched CPU controls,
+then learn when accepting a shorter escape route helps progress. Treat
+hindsight survival as a window for studying credit assignment. Counting it
+as a recovered board would overstate the evidence. Report escape search
+used for features separately from intervention counts. See
+[the review](ML_REVIEW_2026-12-17.md) and `ROADMAP.md`.
+
 ## 2026-12-17 — Benchmark launchers and reports refuse malformed evidence (phase 1)
 
 **Context and hypothesis.** The review's phase 1 requires benchmark
