@@ -3,7 +3,8 @@
  * Used by launchers before reusing an existing policy-latest.json. Both
  * summary.json and manifest.json must describe a completed run with these
  * settings, and the policy file must still hash to the manifest's checkpoint.
- * Runs from before manifests existed are not reused: retrain them. */
+ * Runs from before manifests are not reused unless scripts/adopt-run.ts has
+ * verified one against its archived evaluation and written its manifest. */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkCompletedRun } from '../src/bench/integrity';
