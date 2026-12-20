@@ -1,5 +1,24 @@
 # Development Roadmap — Training Quality
 
+## 2026-12-17 — Learn when to accept a shorter escape route
+
+See the [review and implementation plan](ML_REVIEW_2026-12-17.md) for
+the evidence, experiment matrix, model choices, effort and stopping rules.
+This order supersedes the December 15 next steps. Retain the assisted default.
+
+1. Validate background job status, checkpoint provenance and paired game sets.
+   Reproduce the known malformed cases in automated tests.
+2. Separate training and play filters, exercise schema-8 policies in the
+   browser and measure observation reuse. Test the existing five policies by
+   action vote. Compare depth alone, all five features, clipping and guarded
+   training with a matched exploration schedule.
+3. Learn 4/8/16-step risk and progress on learner decisions, including risks
+   taken in successful games. Score paired gains and lost clears.
+4. Only if justified, distill into a model without escape-search inputs.
+   Report feature-assisted and search-independent results separately.
+5. Confirm one frozen challenger on unused games and check browser performance
+   before promoting any recipe. All panels in the review are development data.
+
 ## 2026-12-15 (later) — Next phase after the planner study
 
 The default linear recipe trains with the escape guard plus endgame stall

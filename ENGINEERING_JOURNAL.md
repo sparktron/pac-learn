@@ -3973,6 +3973,206 @@ the launchers read it, and engines states the matching floor.
 names one: CI, engines and the README. Otherwise CI keeps passing on a
 version nobody runs.
 
+## 2026-12-17 — Earlier escape decisions and benchmark integrity
+
+**Question.** If last-tick reactions are sufficient, most captures by the
+Gate 1 feature learner should have an immediately surviving legal move.
+If strict escape filtering is harmless, previously winning games should
+rarely become timeouts.
+
+**Method.** At `28c8da4`, Node 22.23.5, added the offline diagnostic
+`scripts/review-escape-replay.ts`. Replayed 493 captures on 153M and all
+5,000 outcomes on 174M from `bench-out/indep/gate1`. Tested one-action
+substitutions on exact forks during the last 16 moves, then resumed the
+frozen learner. Compared archived 153M filtered and unfiltered outcomes.
+Separately ran bundled seed 31 on 153M with all legal moves. The December
+17 entry in `test_history.md` records the commands and tables. Summaries
+are in `bench-out/review-20261217/{eval-*,eval174-*,bundled-none/}`.
+
+**Results and surprises.** All 5,493 selected replays matched. On 174M
+only 99/533 captures admitted a last-tick alternative, while an earlier
+maximum-depth substitution survived through the original capture in
+495/533. The 153M counts were 70/493 and 463/493. Yet 4,426/4,464 clears
+on 174M included a disagreement. On 153M the simple filter turned 250
+prior clears into timeouts. Bundled seed 31 lost 1,000/1,000 by step 15
+without assistance. The archived assisted run cleared 999 on those games.
+
+**Independent checks.** The `planner-arms.sh` wait helper returned success
+after a child exited 7 before PID enumeration (subshell with a 0.1 s delay).
+A one-row reference and a two-row candidate in `paired-arms-report.ts`
+produced a zero paired difference despite 100% versus 50% aggregate rates.
+See `bench-out/review-20261217/{ref,extra,malformed.md}`. These are synthetic
+failure cases. The reviewed archived game ranges were complete.
+All 340 unit tests passed. Both TypeScript checks and lint on the diagnostic
+passed.
+
+**Decision and lesson.** Preserve the existing production recipe. No tuning
+winner was selected. Prioritize benchmark checks and matched CPU controls,
+then learn when accepting a shorter escape route helps progress. Treat
+hindsight survival as a window for studying credit assignment. Counting it
+as a recovered board would overstate the evidence. Report escape search
+used for features separately from intervention counts. See
+[the review](ML_REVIEW_2026-12-17.md) and `ROADMAP.md`.
+
+## 2026-12-17 — Benchmark launchers and reports refuse malformed evidence (phase 1)
+
+**Context and hypothesis.** The review's phase 1 requires benchmark
+failures to stop a run before any new training sweep. Hypothesis: these
+checks change no valid archived result. They also reject each failure the
+review reproduced. A Gate 1 report rebuilt with them should match its
+archived text exactly.
+
+**Change.** On branch `feat/benchmark-integrity`, from `28c8da4`:
+- `src/bench/integrity.ts` holds the shared checks. Game seeds must be
+  integers in [0, 2^32−1], because `SeededRng` uses `seed >>> 0`. Rows must
+  be non-empty, with no duplicates and only known outcomes. Arms must play
+  the same set of games. Training seeds must be unique. Shards must share
+  policy, planner, survival and stall settings. A reused bench run must have
+  `reason: completed` and the requested steps, seed, algorithm and planner.
+- `paired-arms-report.ts` pairs games by seed, not by row index. It
+  rejects missing or extra games, and rejects an arm that uses one
+  checkpoint for two training seeds. It adds a table of the paired
+  difference with each training seed left out.
+- `planner-merge.ts` refuses mixed shard settings and overlapping game
+  sets. It now records `survival` and `stallSteps`, which it used to drop.
+- `planner-eval.ts` validates game seeds.
+- `scripts/lib/jobs.sh` records each PID at launch, waits on every job, and
+  names each failed job with the tail of its log. `planner-arms.sh` uses it.
+  It reuses an existing run only if `scripts/check-run.ts` accepts it, checks
+  every run after training, and exits 1 on any failure.
+
+**Validation.** `src/bench/integrity.test.ts` has 17 tests:
+- a one-game reference against a two-game candidate;
+- equal-length panels offset by one game seed;
+- duplicate and out-of-range game seeds, and unknown outcomes;
+- mixed survival and stall settings across shards;
+- SIGINT, stale and missing summaries;
+- duplicate training seeds;
+- a `jobs.sh` child that exits 7 before the wait starts.
+
+Full suite: 357 tests pass, plus both typechecks and lint. Rebuilt reports
+are in the session scratchpad and are not archived. `report-153M`,
+`report-eval174` and `report-175M-ve-vs-E` match the archived text exactly
+up to the new leave-one-out table.
+
+Real artifacts:
+- Merging the 175M E-31 shards again gives the archived counts.
+- Merge rejects a copy of shard 1 with survival samples changed to 8, and
+  rejects shard 0 passed twice (500 duplicate games).
+- The report rejects the review's ref/extra fixture, duplicate training
+  seed 31, and one checkpoint reused for seeds 31 and 43.
+- `check-run.ts` accepts all 20 archived `bench-out/planner/arms` runs. It
+  rejects a SIGINT copy and arm C asked for as arm A.
+- `planner-arms.sh` given a partial run exits 1 before starting any
+  training.
+
+**Result.** For guard-free training against arm E on 175M, the
+leave-one-out Δ ranges over +.0022, +.0022, +.0022, +.0020 and +.0003.
+Dropping seed 89 removes most of the +.0018 pooled difference. That fits the
+earlier "no reliable difference" reading. One training seed carries most of
+a small positive point estimate.
+
+**Failures and surprises.** The first training-seed check reported NaN
+both as invalid and as a duplicate, because `indexOf(NaN)` is −1. The `src/`
+tsconfig does not load Node types, so the shell test needs a reference
+directive.
+
+**Decision.** Phase 1 steps 1, 3 and 4 are in place. Still to do: the
+per-run manifest (revision and dirty hash, runtime, maze fingerprint,
+schema, checkpoint hash) and matched CPU controls (phase 2). No other
+launcher still uses `jobs -p`. No new sweep should start until the
+manifest exists.
+
+**Lesson.** Pair results by game identity rather than row position. Check
+an archived run's own summary before reusing it, rather than trusting that
+a file exists. Rebuild every archived report with each new check. Any diff
+would mean either the check is wrong or the archive was.
+
+## 2026-12-18 — Run manifests (phase 1 step 2)
+
+**Context and hypothesis.** Yesterday's checks catch broken result sets,
+not results from the wrong run. A replaced policy file, a shard evaluated
+with other settings, a retrain after evaluation, or another code revision
+all leave rows that look valid. Hypothesis: a manifest per run that hashes
+code, environment and checkpoint lets every launcher, merge and report
+detect these cases. Archived panels still rebuild unchanged.
+
+**Change.**
+- `src/bench/manifest.ts` (pure) defines `pac-learn/run-manifest@1`:
+  - code revision, dirty flag, and a hash of the diff plus untracked files;
+  - Node version, platform and architecture;
+  - maze id and a hash of the environment parameters and maze definition;
+  - feature schema version;
+  - configuration;
+  - training seed, or game range with a hash of its seeds;
+  - checkpoint path and SHA-256;
+  - for training runs, status and steps.
+- The module also checks a manifest's structure, field-by-field agreement
+  (with declared exceptions), and a training run against its policy file.
+- `scripts/lib/provenance.ts` collects these fields with git and Node APIs.
+- `overnight-bench.ts` deletes any old `manifest.json` at start, hashes the
+  policy text each time it writes the file, and writes the manifest at
+  finish, for completed and interrupted runs alike. A crash leaves no
+  manifest. Summary and manifest now share one `runConfig()`.
+- Each `planner-eval.ts` shard embeds an evaluation manifest: planner,
+  survival and stall settings, tie rule, game range, and the hash of the
+  loaded policy.
+- `planner-merge.ts` refuses shards that differ in anything except games,
+  and refuses a mix of shards with and without manifests. It writes the
+  combined game range.
+- `check-run.ts` (and so `planner-arms.sh`) reuses a run only if the
+  manifest is complete, has the requested steps and seed, and its
+  checkpoint hash matches the policy file on disk. Runs from before
+  manifests are not reused.
+- `paired-arms-report.ts` requires, within an arm, identical manifests
+  apart from the checkpoint. Across arms it requires the same environment.
+  The evaluated checkpoint must equal the one in the training manifest.
+  A new Provenance table lists each arm's revision, diff hash, Node,
+  environment, schema, and how many checkpoints match training. Archived
+  runs show as unknown.
+
+**Validation.** `src/bench/manifest.test.ts` adds 10 tests. Full suite:
+367 tests pass, plus typecheck, lint and learning smoke (200/200).
+A small real pipeline in the session scratchpad (not archived):
+- two 4,000-step training runs (seeds 31 and 43);
+- each evaluated with `escape` and `endgame`: 40 games on 975M, 2 shards;
+- report shows provenance for every arm and 2/2 checkpoints matching
+  training.
+
+Each tampered case was rejected:
+1. Policy file replaced after training.
+2. Training manifest naming another checkpoint (retrain after
+   evaluation).
+3. A shard with stall 60 instead of 40.
+4. A shard with another environment and an identical summary.
+5. A shard without a manifest.
+6. One seed of an arm evaluated at another revision.
+7. Arms on different environments.
+
+A real SIGINT at 230,000 steps wrote a manifest with reason SIGINT;
+`check-run` rejected it. The archived 175M report rebuilds identically,
+with provenance unknown. `check-run` now refuses the 20 archived
+`planner/arms` runs because they have no manifest.
+
+**Result.** Phase 1 has all four steps in place. The training and
+evaluation environment fingerprints differ (`d89296…` vs `0ef00d…`)
+because training sets reward and step parameters. Reports compare only
+evaluation manifests, which do match.
+
+**Failures and surprises.** A 250,000-step linear run finished in under
+15 s, so the first interruption test signalled a process that had
+already exited. `kill` failed and the test proved nothing until it was
+rerun with a longer budget. A backgrounded command in the agent shell lost
+its environment and ran the system Node 12. The script-file rerun avoids
+both.
+
+**Decision.** New training and evaluation must use the manifest-writing
+scripts. Reusing an archived run means retraining it. Next is phase 2,
+matched CPU controls, before any new sweep.
+
+**Lesson.** Bind each evaluation to a checkpoint hash. Asking only whether
+a policy file exists cannot tell a stale checkpoint from a fresh one.
+
 ## 2026-12-18 — Range-check saved tuning slots; planner-panel rejects bad counts
 
 **Context.** A review of PR #62 found two input-validation gaps. Hypothesis:
@@ -4014,3 +4214,82 @@ enforces. Validate launcher arguments before any destructive step.
 **Lesson.** A finite-number check on persisted state is not a schema check.
 Rebuild the object from known keys, or whatever storage holds flows straight
 into params.
+
+## 2026-12-20 — Adopt archived arm runs into manifests by replay (phase 1 follow-up)
+
+**Context.** Phase 1 made `planner-arms.sh` reuse a finished run only when its
+`manifest.json` agrees with the request. The 20 archived runs in
+`bench-out/planner/arms` (A–D × seeds 31, 43, 59, 71, 89; the E arm is a set of
+symlinks to C's runs) predate manifests, so the launcher refused them. Writing
+manifests for them blindly would defeat the check. Hypothesis: replaying an
+archived evaluation with the current code and checkpoint ties the checkpoint to
+the run well enough to vouch for it.
+
+**Change.**
+
+- `scripts/adopt-run.ts RUN_DIR EVAL_DIR [CLEARS=all] [SHARDS=4]` writes a
+  manifest marked `adopted` only if all of the following hold:
+  1. `summary.json` records a completed run with the expected seed and steps.
+  2. The evaluation names this policy file. The policy was written within 2 s
+     of its summary and before the evaluation's first shard.
+  3. Replaying the evaluation (`planner-eval.ts`, same planner) reproduces
+     every row exactly.
+- In the manifest, code, runtime and training environment are recorded as
+  `unknown`. The `adopted` record holds:
+  - the evaluation's path and sha256;
+  - the games replayed;
+  - the file times;
+  - a `limits` sentence.
+  An existing manifest is never overwritten.
+- `src/bench/manifest.ts` adds `selectReplaySeeds`, `checkReplay` and
+  `checkWrittenTogether`, each with tests.
+- `paired-arms-report.ts` accepts an evaluation without a manifest next to an
+  adopted training run only if its sha256 is the one the adoption replayed. The
+  provenance table shows "k/n adopted by replay".
+
+**Validation.**
+
+- All 20 runs were adopted. Each replay reproduced all 1,000 games of its
+  evaluation, in about 7 s with 4 shards.
+- `paired-arms-report` over A–D with training directories builds, and every arm
+  shows 5/5 adopted by replay.
+- E with training directories is refused: its verified-endgame evaluation of
+  C's checkpoints is not the evaluation C's adoption replayed. E without
+  training directories reports as before.
+- Negative tests:
+  - C-43's policy copied into a C-31 run was refused by the file-time check
+    (written 126.5 s after its summary).
+  - C-89's policy copied with C-31's file times preserved was refused by replay
+    (steps and maxGap differ from game 153000000 onward).
+  - Running the adoption again reports nothing to do.
+  - `check-run` accepts an adopted run.
+- tsc, lint, 379 tests and the learning smoke (reproducible, 200/200) pass.
+
+**Failure and surprise.** The first version replayed every capture and timeout
+plus 40 spread clears. It adopted a scratch run that held C-43's checkpoint
+under C-31's evaluation. Under the endgame planners, different training seeds
+of one arm play almost identically. Of the 25 archived evaluations, 17 could be
+impersonated by another archived checkpoint under that partial replay. Even the
+full 1,000-game panel does not separate some pairs; these pairs are identical
+on every game despite distinct weight hashes:
+- A-31 and A-43 (escape);
+- B-59 and B-71 (verified);
+- C-31 and C-59 (endgame);
+- D-89 and C-89 (verified-endgame).
+
+C-31 and C-43 differ in only 2 of 1,000 games. So replay certifies that the
+current code reproduces the evaluation. It cannot by itself certify which
+checkpoint played. The file-time check carries that, and a copy that preserves
+times would defeat it. The manifest's `limits` field says so. The C-31 manifest
+from the weaker version was deleted and regenerated.
+
+**Decision.** Use adopted runs as phase 2 anchors and references. Treat their
+code, runtime and environment as unknown. Never treat replay agreement as
+checkpoint identity.
+
+**Lesson.** A behavioural fingerprint identifies a checkpoint only if the
+checkpoints it must tell apart behave differently on it. Measure that against
+the real alternatives before relying on it. Here the strong planners erase most
+of the differences between weight vectors, so outcomes are weak evidence of
+which weights were used. That also matters for phase 2's claim that
+training-seed variation is small.
