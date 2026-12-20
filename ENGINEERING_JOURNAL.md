@@ -4214,3 +4214,82 @@ enforces. Validate launcher arguments before any destructive step.
 **Lesson.** A finite-number check on persisted state is not a schema check.
 Rebuild the object from known keys, or whatever storage holds flows straight
 into params.
+
+## 2026-12-20 — Adopt archived arm runs into manifests by replay (phase 1 follow-up)
+
+**Context.** Phase 1 made `planner-arms.sh` reuse a finished run only when its
+`manifest.json` agrees with the request. The 20 archived runs in
+`bench-out/planner/arms` (A–D × seeds 31, 43, 59, 71, 89; the E arm is a set of
+symlinks to C's runs) predate manifests, so the launcher refused them. Writing
+manifests for them blindly would defeat the check. Hypothesis: replaying an
+archived evaluation with the current code and checkpoint ties the checkpoint to
+the run well enough to vouch for it.
+
+**Change.**
+
+- `scripts/adopt-run.ts RUN_DIR EVAL_DIR [CLEARS=all] [SHARDS=4]` writes a
+  manifest marked `adopted` only if all of the following hold:
+  1. `summary.json` records a completed run with the expected seed and steps.
+  2. The evaluation names this policy file. The policy was written within 2 s
+     of its summary and before the evaluation's first shard.
+  3. Replaying the evaluation (`planner-eval.ts`, same planner) reproduces
+     every row exactly.
+- In the manifest, code, runtime and training environment are recorded as
+  `unknown`. The `adopted` record holds:
+  - the evaluation's path and sha256;
+  - the games replayed;
+  - the file times;
+  - a `limits` sentence.
+  An existing manifest is never overwritten.
+- `src/bench/manifest.ts` adds `selectReplaySeeds`, `checkReplay` and
+  `checkWrittenTogether`, each with tests.
+- `paired-arms-report.ts` accepts an evaluation without a manifest next to an
+  adopted training run only if its sha256 is the one the adoption replayed. The
+  provenance table shows "k/n adopted by replay".
+
+**Validation.**
+
+- All 20 runs were adopted. Each replay reproduced all 1,000 games of its
+  evaluation, in about 7 s with 4 shards.
+- `paired-arms-report` over A–D with training directories builds, and every arm
+  shows 5/5 adopted by replay.
+- E with training directories is refused: its verified-endgame evaluation of
+  C's checkpoints is not the evaluation C's adoption replayed. E without
+  training directories reports as before.
+- Negative tests:
+  - C-43's policy copied into a C-31 run was refused by the file-time check
+    (written 126.5 s after its summary).
+  - C-89's policy copied with C-31's file times preserved was refused by replay
+    (steps and maxGap differ from game 153000000 onward).
+  - Running the adoption again reports nothing to do.
+  - `check-run` accepts an adopted run.
+- tsc, lint, 379 tests and the learning smoke (reproducible, 200/200) pass.
+
+**Failure and surprise.** The first version replayed every capture and timeout
+plus 40 spread clears. It adopted a scratch run that held C-43's checkpoint
+under C-31's evaluation. Under the endgame planners, different training seeds
+of one arm play almost identically. Of the 25 archived evaluations, 17 could be
+impersonated by another archived checkpoint under that partial replay. Even the
+full 1,000-game panel does not separate some pairs; these pairs are identical
+on every game despite distinct weight hashes:
+- A-31 and A-43 (escape);
+- B-59 and B-71 (verified);
+- C-31 and C-59 (endgame);
+- D-89 and C-89 (verified-endgame).
+
+C-31 and C-43 differ in only 2 of 1,000 games. So replay certifies that the
+current code reproduces the evaluation. It cannot by itself certify which
+checkpoint played. The file-time check carries that, and a copy that preserves
+times would defeat it. The manifest's `limits` field says so. The C-31 manifest
+from the weaker version was deleted and regenerated.
+
+**Decision.** Use adopted runs as phase 2 anchors and references. Treat their
+code, runtime and environment as unknown. Never treat replay agreement as
+checkpoint identity.
+
+**Lesson.** A behavioural fingerprint identifies a checkpoint only if the
+checkpoints it must tell apart behave differently on it. Measure that against
+the real alternatives before relying on it. Here the strong planners erase most
+of the differences between weight vectors, so outcomes are weak evidence of
+which weights were used. That also matters for phase 2's claim that
+training-seed variation is small.

@@ -34,7 +34,69 @@ export interface RunManifest {
   checkpoint: { path: string; sha256: string };
   /** Training runs only: how the run ended. */
   status?: { reason: string; totalSteps: number };
+  /**
+   * Set only on a manifest written afterwards for a run from before
+   * manifests (scripts/adopt-run.ts). Code, runtime and training environment
+   * are then unknown. The evidence is recorded here; see `limits`.
+   */
+  adopted?: Adoption;
 }
+
+export interface Adoption {
+  at: string;
+  /** The archived evaluation replayed, and the SHA-256 of its merged.json. */
+  evaluation: { path: string; sha256: string; planner: string; games: number };
+  /** Games replayed with the current code and checkpoint; all matched. */
+  replayed: { games: number; nonClears: number; seedsSha256: string };
+  /** File times: the policy was written with the summary, before the evaluation began. */
+  written: { policy: string; summary: string; evaluationStarted: string };
+  /** What this evidence cannot show. */
+  limits: string;
+}
+
+/**
+ * A run's policy and summary are written together when training finishes.
+ * A policy written apart from its summary, or after its evaluation started,
+ * was replaced. File times can be preserved by a copy, so this catches
+ * accidents, not deliberate tampering.
+ */
+export const checkWrittenTogether = (ms: { policy: number; summary: number; evaluationStarted: number }, toleranceMs = 2000): string[] => {
+  const problems: string[] = [];
+  if (Math.abs(ms.policy - ms.summary) > toleranceMs) problems.push(`policy written ${((ms.policy - ms.summary) / 1000).toFixed(1)} s from its summary; expected together`);
+  if (ms.policy >= ms.evaluationStarted) problems.push(`policy written ${((ms.policy - ms.evaluationStarted) / 1000).toFixed(1)} s after its evaluation started`);
+  return problems;
+};
+
+/** Recorded per game by planner-eval; all deterministic given code, policy and seed. */
+export const REPLAY_FIELDS = ['outcome', 'steps', 'left', 'lastPellet', 'maxGap', 'searches', 'nodes'] as const;
+type ReplayRow = { seed: number } & Partial<Record<(typeof REPLAY_FIELDS)[number], unknown>>;
+
+/**
+ * Games to replay when adopting a run: every capture and timeout (where a
+ * different checkpoint is most likely to diverge) plus `clears` clears spread
+ * evenly across the panel. Sorted by seed.
+ */
+export const selectReplaySeeds = (rows: readonly ReplayRow[], clears = Infinity): number[] => {
+  const won = rows.filter(r => r.outcome === 'clear');
+  const lost = rows.filter(r => r.outcome !== 'clear').map(r => r.seed);
+  const n = Math.min(clears, won.length);
+  const picked = Array.from({ length: n }, (_, i) => won[Math.floor((i * won.length) / n)].seed);
+  return [...new Set([...lost, ...picked])].sort((a, b) => a - b);
+};
+
+/** Every replayed game must reproduce the archived row field for field. */
+export const checkReplay = (archived: readonly ReplayRow[], replayed: readonly ReplayRow[]): string[] => {
+  const bySeed = new Map(archived.map(r => [r.seed, r]));
+  const problems: string[] = [];
+  for (const r of replayed) {
+    const a = bySeed.get(r.seed);
+    if (!a) { problems.push(`game ${r.seed}: not in the archived evaluation`); continue; }
+    const diffs = REPLAY_FIELDS.filter(f => a[f] !== undefined && a[f] !== r[f]).map(f => `${f} ${String(a[f])} → ${String(r[f])}`);
+    if (diffs.length) problems.push(`game ${r.seed}: ${diffs.join(', ')}`);
+  }
+  if (!replayed.length) problems.push('no games replayed');
+  return problems;
+};
 
 const FIELDS: readonly (keyof RunManifest)[] = ['schema', 'kind', 'code', 'runtime', 'environment', 'featureSchema', 'config', 'seed', 'games', 'checkpoint', 'status'];
 

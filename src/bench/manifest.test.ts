@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { canonicalJson, checkManifest, checkManifestsAgree, checkTrainingManifest, MANIFEST_SCHEMA, type RunManifest } from './manifest';
+import { canonicalJson, checkManifest, checkManifestsAgree, checkReplay, checkTrainingManifest, checkWrittenTogether, MANIFEST_SCHEMA, selectReplaySeeds, type RunManifest } from './manifest';
 
 const evalManifest = (over: Partial<RunManifest> = {}): RunManifest => ({
   schema: MANIFEST_SCHEMA, kind: 'eval',
@@ -82,5 +82,31 @@ describe('checkTrainingManifest', () => {
   test('rejects a run with no manifest or no policy file', () => {
     expect(checkTrainingManifest(null, expected)).toEqual(['manifest.json: no manifest']);
     expect(checkTrainingManifest(trainManifest(), { ...expected, checkpointSha256: null })).toEqual(['no policy file to compare with the manifest']);
+  });
+});
+
+describe('adopting a run from before manifests', () => {
+  const rows = [
+    { seed: 10, outcome: 'clear', steps: 500, left: 0 },
+    { seed: 11, outcome: 'capture', steps: 90, left: 40 },
+    { seed: 12, outcome: 'clear', steps: 510, left: 0 },
+    { seed: 13, outcome: 'timeout', steps: 1000, left: 2 },
+    { seed: 14, outcome: 'clear', steps: 520, left: 0 },
+    { seed: 15, outcome: 'clear', steps: 530, left: 0 },
+  ];
+  test('replays every loss plus evenly spread clears', () => {
+    expect(selectReplaySeeds(rows, 2)).toEqual([10, 11, 13, 14]);
+    expect(selectReplaySeeds(rows, 99)).toEqual([10, 11, 12, 13, 14, 15]);
+  });
+  test('accepts an exact replay and names every diverging game', () => {
+    expect(checkReplay(rows, rows.slice(0, 3))).toEqual([]);
+    const off = [{ ...rows[1], outcome: 'clear', left: 0 }, { seed: 99, outcome: 'clear' }];
+    expect(checkReplay(rows, off)).toEqual(['game 11: outcome capture → clear, left 40 → 0', 'game 99: not in the archived evaluation']);
+    expect(checkReplay(rows, [])).toEqual(['no games replayed']);
+  });
+  test('requires the policy to be written with its summary and before its evaluation', () => {
+    expect(checkWrittenTogether({ policy: 1000, summary: 1001, evaluationStarted: 60000 })).toEqual([]);
+    expect(checkWrittenTogether({ policy: 90000, summary: 1000, evaluationStarted: 60000 })).toEqual([
+      'policy written 89.0 s from its summary; expected together', 'policy written 30.0 s after its evaluation started']);
   });
 });

@@ -17,12 +17,15 @@
  * environment, feature schema, settings and games. Across arms, the
  * environment must match. When TRAIN_DIR holds manifest.json, the evaluated
  * checkpoint must be the one training wrote. Older runs have no manifest and
- * are listed as unknown in the provenance table. */
+ * are listed as unknown in the provenance table; an archived evaluation is
+ * accepted next to an adopted training run (scripts/adopt-run.ts) only if it
+ * is the exact file the adoption replayed. */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SeededRng } from '../src/engine/prng';
 import { assertClean, checkGameRows, checkSameGames, checkTrainingSeeds } from '../src/bench/integrity';
 import { checkManifest, checkManifestsAgree, type RunManifest } from '../src/bench/manifest';
+import { sha256 } from './lib/provenance';
 
 type Row = { seed: number; outcome: string; steps: number; left: number };
 const [outPath, seedList, ...specs] = process.argv.slice(2);
@@ -34,14 +37,15 @@ const arms = specs.map(spec => {
   const [label, dirs] = spec.split('=');
   const [evalDir, trainDir] = dirs.split(':');
   const runs = seeds.map(s => {
-    const merged = JSON.parse(readFileSync(join(evalDir.split('{s}').join(String(s)), 'merged.json'), 'utf8'));
+    const mergedText = readFileSync(join(evalDir.split('{s}').join(String(s)), 'merged.json'), 'utf8');
+    const merged = JSON.parse(mergedText);
     const summaryPath = trainDir && join(trainDir.split('{s}').join(String(s)), 'summary.json');
     const train = summaryPath && existsSync(summaryPath) ? JSON.parse(readFileSync(summaryPath, 'utf8')) : null;
     const trainManifestPath = trainDir && join(trainDir.split('{s}').join(String(s)), 'manifest.json');
     const trainManifest: RunManifest | null = trainManifestPath && existsSync(trainManifestPath) ? JSON.parse(readFileSync(trainManifestPath, 'utf8')) : null;
     const rows = merged.rows as Row[];
     rows.sort((a, b) => a.seed - b.seed);
-    return { seed: s, rows, train, trainManifest, manifest: (merged.manifest ?? null) as RunManifest | null, policy: merged.summary.policy as unknown, latency: merged.summary.latencyUs as Record<'p50' | 'p95' | 'p99', number> };
+    return { seed: s, rows, mergedSha256: sha256(mergedText), train, trainManifest, manifest: (merged.manifest ?? null) as RunManifest | null, policy: merged.summary.policy as unknown, latency: merged.summary.latencyUs as Record<'p50' | 'p95' | 'p99', number> };
   });
   return { label, runs };
 });
@@ -64,7 +68,12 @@ for (const { label, runs } of arms) {
   if (known.length && known.length < runs.length) problems.push(`${label}: seeds ${runs.filter(r => !r.manifest).map(r => r.seed).join(', ')} have no manifest, the others do`);
   for (const r of known) problems.push(...checkManifest(r.manifest, `${label} seed ${r.seed}`));
   for (const r of runs) {
-    if (r.trainManifest && !r.manifest) problems.push(`${label} seed ${r.seed}: training has a manifest but the evaluation does not; re-run the evaluation`);
+    // An adopted run (scripts/adopt-run.ts) vouches for one archived evaluation by hash.
+    const adoptedFor = r.trainManifest?.adopted?.evaluation.sha256;
+    if (r.trainManifest && !r.manifest && adoptedFor !== r.mergedSha256) {
+      problems.push(`${label} seed ${r.seed}: training has a manifest but the evaluation does not`
+        + (adoptedFor ? ' and is not the archived evaluation its adoption replayed' : '') + '; re-run the evaluation');
+    }
     if (r.trainManifest && r.manifest && r.trainManifest.checkpoint?.sha256 !== r.manifest.checkpoint?.sha256) {
       problems.push(`${label} seed ${r.seed}: evaluated checkpoint ${String(r.manifest.checkpoint?.sha256).slice(0, 12)} is not the one training wrote (${String(r.trainManifest.checkpoint?.sha256).slice(0, 12)})`);
     }
@@ -133,7 +142,11 @@ if (seeds.length > 1) {
 lines.push('', '## Provenance', '', '| Arm | Revision | Dirty diff | Node | Environment | Feature schema | Checkpoints match training |', '|---|---|---|---|---|---:|---|');
 for (const { label, runs } of arms) {
   const m = runs[0].manifest;
-  if (!m) { lines.push(`| ${label} | unknown (no manifest) | — | — | — | — | — |`); continue; }
+  if (!m) {
+    const adopted = runs.filter(r => r.trainManifest?.adopted && r.trainManifest.adopted.evaluation.sha256 === r.mergedSha256).length;
+    lines.push(`| ${label} | unknown (no manifest) | — | — | — | — | ${adopted ? `${adopted}/${runs.length} adopted by replay` : '—'} |`);
+    continue;
+  }
   const verified = runs.filter(r => r.trainManifest).length;
   lines.push(`| ${label} | ${m.code.revision.slice(0, 12)} | ${m.code.dirty ? (m.code.diffSha256 ?? '?').slice(0, 12) : 'clean'} | ${m.runtime.node}`
     + ` | ${m.environment.mazeId} ${m.environment.fingerprint.slice(0, 12)} | ${m.featureSchema ?? '—'} | ${verified}/${runs.length} |`);
