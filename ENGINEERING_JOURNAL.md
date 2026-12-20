@@ -4172,3 +4172,45 @@ matched CPU controls, before any new sweep.
 
 **Lesson.** Bind each evaluation to a checkpoint hash. Asking only whether
 a policy file exists cannot tell a stale checkpoint from a fresh one.
+
+## 2026-12-18 — Range-check saved tuning slots; planner-panel rejects bad counts
+
+**Context.** A review of PR #62 found two input-validation gaps. Hypothesis:
+both can be closed at the input boundary without changing any learning
+behaviour.
+
+1. `readTuningSlots` checked only that values were finite. A stale or
+   hand-edited browser-storage slot could load `gamma > 1` or a negative
+   `alpha`. Unknown keys in `reward` were also spread into env params.
+2. `scripts/planner-panel.sh` with `SHARDS=0` divided by zero after it had
+   already deleted the old shard files. With `GAMES=0` it started no shards
+   and merged an empty file list.
+
+**Change.**
+
+- `src/tuningSlots.ts` rebuilds each slot from known keys only. It uses the
+  Configuration panel's bounds: alpha, gamma and epsilon in [0, 1],
+  epsilonDecay in [0.9, 1], heatmap learning rate in [0.001, 1] and heatmap
+  decay in [0.9, 1]. Reward values must be finite numbers. A slot that fails
+  any check loads as empty, which is the same as before for invalid slots.
+- `scripts/planner-panel.sh` requires `SEED_BASE` to be a non-negative
+  integer and `GAMES` and `SHARDS` to be positive integers. It checks them
+  before touching `OUT_DIR` and exits 2 when one fails.
+
+**Validation.** The new `src/tuningSlots.test.ts` covers out-of-range,
+non-numeric and extra-key slots. The full suite passes (349 tests), and
+typecheck and lint are clean. The script exits 2 for `SHARDS=0`, `GAMES=0`
+and `SEED_BASE=-1`.
+
+**Refuted concern.** The review also flagged that `supportsRouteGuard` does
+not check `illegalMoveMode`, though `incompatibleLookahead` does. This is not
+a bug. The guard only narrows the legal action set, so an illegal move never
+reaches the env while it is active, and `illegalMoveMode` has no effect.
+Nothing was changed.
+
+**Decision.** Validate persisted UI state against the same bounds the UI
+enforces. Validate launcher arguments before any destructive step.
+
+**Lesson.** A finite-number check on persisted state is not a schema check.
+Rebuild the object from known keys, or whatever storage holds flows straight
+into params.

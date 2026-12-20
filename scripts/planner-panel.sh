@@ -8,6 +8,11 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/node22.sh"
 out=$1 policy=$2 planner=$3 base=$4 games=$5 shards=${6:-5}
 shift $(( $# < 6 ? $# : 6 ))
+# Check before clearing old shard files: SHARDS=0 divides by zero below, and
+# GAMES=0 would start no shards and merge an empty file list.
+[[ "$base" =~ ^[0-9]+$ ]] || { echo "[planner-panel] SEED_BASE must be a non-negative integer, got '$base'" >&2; exit 2; }
+[[ "$games" =~ ^[1-9][0-9]*$ ]] || { echo "[planner-panel] GAMES must be a positive integer, got '$games'" >&2; exit 2; }
+[[ "$shards" =~ ^[1-9][0-9]*$ ]] || { echo "[planner-panel] SHARDS must be a positive integer, got '$shards'" >&2; exit 2; }
 mkdir -p "$out"
 rm -f "$out"/shard-*.json "$out/merged.json"
 per=$(( (games + shards - 1) / shards ))
