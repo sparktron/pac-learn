@@ -240,7 +240,7 @@ describe('LinearQLearningAgent', () => {
   });
 
   test('escape features are five optional per-action inputs with a distinct save format', () => {
-    const candidate = new LinearQLearningAgent(hyper(), false, false, 'escape', null, true);
+    const candidate = new LinearQLearningAgent(hyper(), false, undefined, true);
     const baseline = new LinearQLearningAgent(hyper());
     expect(candidate.w.length).toBe(NUM_FEATURES + 5);
     const values = Array.from({ length: 20 }, (_, i) => i / 20);
@@ -257,7 +257,7 @@ describe('LinearQLearningAgent', () => {
     expect(candidate.load(baseline.serialize('maze', 2))).toBe(false);
     expect(candidate.load({ ...policy, escapeFeatures: undefined })).toBe(false);
     expect(candidate.load(policy)).toBe(true);
-    const both = new LinearQLearningAgent(hyper(), true, false, 'escape', null, true);
+    const both = new LinearQLearningAgent(hyper(), true, undefined, true);
     expect(both.w.length).toBe(NUM_FEATURES + 6);
     expect(both.serialize('maze', 2).version).toBe(9);
     expect(both.load(policy)).toBe(false);

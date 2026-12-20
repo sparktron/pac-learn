@@ -58,7 +58,7 @@ describe('linear route guard', () => {
 
   test('exploration, bootstrap and watch use the same filter, unsupported games use all legal actions', () => {
     const env = board();
-    const agent = new LinearQLearningAgent({ ...LINEAR_HYPER_DEFAULTS, epsilon: 1 }, false, true);
+    const agent = new LinearQLearningAgent({ ...LINEAR_HYPER_DEFAULTS, epsilon: 1 }, false, { train: 'escape', play: 'escape' });
     const trainer = new TrainingController(env, agent);
     const update = vi.spyOn(agent, 'update');
     trainer.singleStep();
@@ -74,10 +74,11 @@ describe('linear route guard', () => {
 
   test('loading old policies retains historical behavior and resetting restores the configured default', () => {
     const env = board();
-    const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, true);
+    const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, { train: 'escape', play: 'escape' });
     const saved = agent.serialize(env.params.mazeId, 2);
-    expect(saved.routeGuard).toBe(true);
-    expect(agent.load({ ...saved, routeGuard: undefined }, 2)).toBe(true);
+    expect([saved.trainActions, saved.playActions]).toEqual(['escape', 'escape']);
+    // A file from before the route guard carries neither the pair nor routeGuard.
+    expect(agent.load({ ...saved, trainActions: undefined, playActions: undefined }, 2)).toBe(true);
     expect(policyActions(env, agent)).toContain(right);
     agent.reset();
     expect(policyActions(env, agent)).not.toContain(right);

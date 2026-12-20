@@ -47,6 +47,7 @@ import { ESCAPE_FEATURES_PER_ACTION } from '../env/escapeRoutes';
 import { type Observation, PELLET_SEARCH_RADIUS } from '../env/observation';
 import { type Action, ACTIONS, DIRECTIONS, DIR_VEC, reverseAction } from '../engine/types';
 import type { GreedyTieBreak } from './qlearning';
+import { fromLegacy, isActionSet, NO_ACTION_FILTER, type ActionSet, type ActionSets } from './actionSets';
 import { NStepReturnBuffer, type NStepTransition } from './nStep';
 
 export interface LinearQHyperParams {
@@ -75,11 +76,16 @@ export interface LinearQHyperParams {
 
 export interface SerializedLinearPolicy {
   algorithm: 'linear-qlearning';
+  /** Candidate actions while training and in greedy play. Written since Dec 20
+   *  2026, always as a pair, and never together with the legacy fields below. */
+  trainActions?: ActionSet;
+  playActions?: ActionSet;
+  /** Legacy (read only): one switch for both purposes. Absent: false. */
   routeGuard?: boolean;
-  /** Absent in files written before the Dec 2026 planner study: 'escape'. */
+  /** Legacy: absent in files written before the Dec 2026 planner study: 'escape'. */
   routePlanner?: RoutePlanner;
-  /** Planner for greedy play when it differs from the training planner.
-   *  Absent: play uses `routePlanner`. */
+  /** Legacy: planner for greedy play when it differs from the training
+   *  planner. Absent: play uses `routePlanner`. */
   playPlanner?: RoutePlanner;
   /** True when the weights include the §1 escape-route features; the
    *  environment must then set `escapeFeatures`. Absent: false. */
@@ -273,18 +279,15 @@ export class LinearQLearningAgent {
   loadedNumGhosts: number | null = null;
   trainedNumGhosts: number | null = null;
 
-  routeGuard: boolean;
-  /** Which route planner refines the guard; ignored when routeGuard is off. */
-  routePlanner: RoutePlanner;
-  /** Planner for greedy play (evaluation, watch); null = `routePlanner`. */
-  playPlanner: RoutePlanner | null;
+  /** Candidate actions for exploration and the Bellman target. */
+  trainActions: ActionSet;
+  /** Candidate actions for greedy play (evaluation, watch). */
+  playActions: ActionSet;
 
-  constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false, private readonly defaultGuard = false,
-    private readonly defaultPlanner: RoutePlanner = 'escape', private readonly defaultPlayPlanner: RoutePlanner | null = null,
-    readonly escapeFeatures = false) {
-    this.routeGuard = defaultGuard;
-    this.routePlanner = defaultPlanner;
-    this.playPlanner = defaultPlayPlanner;
+  constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false,
+    private readonly defaultActions: ActionSets = NO_ACTION_FILTER, readonly escapeFeatures = false) {
+    this.trainActions = defaultActions.train;
+    this.playActions = defaultActions.play;
     this.w = new Float32Array(featureCount(corridorExitFeature, escapeFeatures));
     this.wTarget = new Float32Array(this.w.length);
     this.hyper = { ...hyper };
@@ -464,9 +467,8 @@ export class LinearQLearningAgent {
 
   reset(): void {
     // D5.1: zero-init (see constructor) for deterministic restarts.
-    this.routeGuard = this.defaultGuard;
-    this.routePlanner = this.defaultPlanner;
-    this.playPlanner = this.defaultPlayPlanner;
+    this.trainActions = this.defaultActions.train;
+    this.playActions = this.defaultActions.play;
     this.w.fill(0);
     this.wTarget.fill(0);
     this.stepsSinceSync = 0;
@@ -494,9 +496,8 @@ export class LinearQLearningAgent {
   serialize(mazeId: string, numGhostsEncoded: number): SerializedLinearPolicy {
     return {
       algorithm: 'linear-qlearning',
-      routeGuard: this.routeGuard,
-      routePlanner: this.routePlanner,
-      ...(this.playPlanner === null ? {} : { playPlanner: this.playPlanner }),
+      trainActions: this.trainActions,
+      playActions: this.playActions,
       ...(this.escapeFeatures ? { escapeFeatures: true } : {}),
       mazeId,
       timestamp: new Date().toISOString(),
@@ -510,9 +511,8 @@ export class LinearQLearningAgent {
   /** Load a compatible policy. Returns false when its feature/environment
    *  metadata cannot be used by the current agent. */
   load(data: SerializedLinearPolicy, currentNumGhosts?: number): boolean {
-    if ((data.routeGuard !== undefined && typeof data.routeGuard !== 'boolean')
-      || (data.routePlanner !== undefined && !isRoutePlanner(data.routePlanner))
-      || (data.playPlanner !== undefined && !isRoutePlanner(data.playPlanner))
+    const actions = loadedActionSets(data);
+    if (!actions
       || (data.escapeFeatures ?? false) !== this.escapeFeatures
       || data.version !== this.featureSchemaVersion
       || (currentNumGhosts !== undefined && data.numGhostsEncoded !== undefined
@@ -540,10 +540,8 @@ export class LinearQLearningAgent {
       endgameEpsilon: this.hyper.endgameEpsilon,
       endgameBucketThreshold: this.hyper.endgameBucketThreshold,
     };
-    // Earlier weight files and the frozen teacher used all legal actions.
-    this.routeGuard = data.routeGuard ?? false;
-    this.routePlanner = data.routePlanner ?? 'escape';
-    this.playPlanner = data.playPlanner ?? null;
+    this.trainActions = actions.train;
+    this.playActions = actions.play;
     this.loadedNumGhosts = data.numGhostsEncoded ?? null;
     this.trainedNumGhosts = data.numGhostsEncoded ?? null;
     this.w.set(weights);
@@ -555,4 +553,20 @@ export class LinearQLearningAgent {
     this.stepsSinceSync = 0;
     return true;
   }
+}
+
+/** The action sets a policy file asks for, or null when they are malformed or
+ *  mix the explicit pair with legacy fields. Legacy files keep their behavior:
+ *  earlier weight files and the frozen teacher, with no guard, used all legal
+ *  actions for both purposes. */
+export function loadedActionSets(data: Pick<SerializedLinearPolicy, 'trainActions' | 'playActions' | 'routeGuard' | 'routePlanner' | 'playPlanner'>): ActionSets | null {
+  const legacy = data.routeGuard !== undefined || data.routePlanner !== undefined || data.playPlanner !== undefined;
+  if (data.trainActions !== undefined || data.playActions !== undefined) {
+    return !legacy && isActionSet(data.trainActions) && isActionSet(data.playActions)
+      ? { train: data.trainActions, play: data.playActions } : null;
+  }
+  if ((data.routeGuard !== undefined && typeof data.routeGuard !== 'boolean')
+    || (data.routePlanner !== undefined && !isRoutePlanner(data.routePlanner))
+    || (data.playPlanner !== undefined && !isRoutePlanner(data.playPlanner))) return null;
+  return fromLegacy({ routeGuard: data.routeGuard ?? false, routePlanner: data.routePlanner ?? 'escape', playPlanner: data.playPlanner ?? null });
 }

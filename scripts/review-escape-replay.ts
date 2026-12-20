@@ -18,7 +18,7 @@ const { summary, rows }: { summary: { planner: string; games: number }; rows: Ro
   JSON.parse(readFileSync(panel, 'utf8'));
 const env = new PacmanEnvironment();
 env.setParams({ escapeFeatures: true });
-const agent = new LinearQLearningAgent(policy.hyper, false, false, 'escape', null, true);
+const agent = new LinearQLearningAgent(policy.hyper, false, undefined, true);
 if (policy.algorithm !== 'linear-qlearning' || policy.mazeId !== env.params.mazeId || !agent.load(policy, 2)
   || summary.planner !== 'none' || !rows.length || rows.length !== summary.games
   || new Set(rows.map(r => r.seed)).size !== rows.length) throw Error('Expected Gate 1 features policy and unfiltered panel');
