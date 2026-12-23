@@ -27,13 +27,13 @@ const lines = (dir: string, file: string): string[][] =>
 /** Everything a run leaves behind, apart from times and speeds. Stopping also
  *  evaluates, so rows at the stops (`extraEvals`) are left out. */
 const outcome = (dir: string, extraEvals: number[] = []) => {
-  const { agent, env, rng, counters, stats, csvBytes: _bytes } = readTrainingState(join(dir, 'training-state.bin'));
+  const { agent, env, decision, rng, counters, stats, csvBytes: _bytes } = readTrainingState(join(dir, 'training-state.bin'));
   const { elapsedMs: _elapsed, episodeElapsedMs: _episode, ...counts } = counters;
   const { timestamp: _time, ...policy } = JSON.parse(readFileSync(join(dir, 'policy-latest.json'), 'utf8'));
   const [header, ...evals] = lines(dir, 'evals.csv');
   const steps = header.indexOf('trainingSteps');
   return {
-    agent, env, rng, counts, stats, policy,
+    agent, env, decision, rng, counts, stats, policy,
     episodes: lines(dir, 'episodes.csv').map(row => row.filter((_, i) => i !== 5)), // stepsPerSec
     evals: evals.filter(row => !extraEvals.includes(Number(row[steps]))),
   };
@@ -73,6 +73,7 @@ describe('bench resume', () => {
     // The stop is a real one: unfinished episode, decayed exploration, target behind the weights.
     const stopped = readTrainingState(join(parts, 'training-state.bin'));
     expect(stopped.env.fields.stepCount).toBeGreaterThan(0);
+    expect(stopped.decision).toBeTruthy();
     expect(stopped.agent.pending).toHaveLength(Number(flags.find(f => f.startsWith('nStep='))?.slice(6) ?? 1) - 1);
     if (stopped.agent.algorithm === 'linear') expect(stopped.agent.wTarget).not.toEqual(stopped.agent.w);
 

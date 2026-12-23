@@ -2,6 +2,7 @@ import { SeededRng } from '../engine/prng';
 import { type Action, type Vec2 } from '../engine/types';
 import { supportsRouteGuard } from '../env/escapeRoutes';
 import { PacmanEnvironment } from '../env/environment';
+import type { Observation } from '../env/observation';
 import { type GreedyTieBreak, type QLearningAgent } from './qlearning';
 import { LinearQLearningAgent } from './linearQlearning';
 import type { ActionSet } from './actionSets';
@@ -26,6 +27,15 @@ export function policyActions(env: PacmanEnvironment, agent: QLearningAgent | Li
   purpose: 'train' | 'play' = 'train'): Action[] {
   const set = effectiveActions(env, agent, purpose);
   return set === 'none' ? env.getLegalActionIndices() : env.getRouteActions(set);
+}
+
+/** What the agent sees and may do in the current state. A step computes this for
+ *  the state it reaches, so the next step can use it instead of repeating it.
+ *  Carry it only through one synchronous run of steps: a reset, manual move,
+ *  settings change or loaded policy in between would make it stale. */
+export interface Decision {
+  obs: Observation;
+  legal: Action[];
 }
 
 export interface TrainingStats {
@@ -86,9 +96,15 @@ export class TrainingController {
     this.stats.episodeWins = 0;
   }
 
+  /** One step from whatever state the board is in now. */
   singleStep(): void {
-    const obs = this.env.observe();
-    const legal = policyActions(this.env, this.agent);
+    this.step(null);
+  }
+
+  /** Returns the next decision, or null when the episode ended. */
+  private step(decision: Decision | null): Decision | null {
+    const obs = decision?.obs ?? this.env.observe();
+    const legal = decision?.legal ?? policyActions(this.env, this.agent);
     const action = this.agent.act(obs, legal, () => this.rng.next());
     const res = this.env.step(action);
     const nextLegal: Action[] = res.done ? [] : policyActions(this.env, this.agent);
@@ -130,11 +146,14 @@ export class TrainingController {
 
       this.episodeSeed = this.rng.int(1_000_000);
       initializeTrainingEpisode(this.env, this.episodeSeed, this.rng);
+      return null;
     }
+    return { obs: res.obs, legal: nextLegal };
   }
 
   runSteps(steps: number): void {
-    for (let i = 0; i < steps; i += 1) this.singleStep();
+    let next: Decision | null = null;
+    for (let i = 0; i < steps; i += 1) next = this.step(next);
   }
 
   start(
@@ -156,17 +175,19 @@ export class TrainingController {
         const startedAt = performance.now();
         let rendered = false;
         let completedSteps = 0;
+        let next: Decision | null = null; // never kept between frames
         for (let i = 0; i < steps; i += 1) {
           // Break promptly when stop() is called mid-frame. Without this,
           // max-speed mode could execute up to stepsPerFrame (1M) more
           // updates after the user clicked Stop before the outer rAF
           // tick caught up.
           if (!this.running || this.loopId !== myId) break;
-          this.singleStep();
+          next = this.step(next);
           completedSteps = i + 1;
           if (completedSteps % Math.max(1, renderEveryNSteps()) === 0) {
             rendered = true;
             onFrame();
+            next = null; // the callback may have changed the board or settings
           }
           if (maxFrameMs > 0 && performance.now() - startedAt >= maxFrameMs) break;
         }
@@ -205,13 +226,13 @@ export class TrainingController {
       // Separate game and tie streams. One long game cannot shift later games.
       const gameSeed = evalSeed + i;
       const evalRng = new SeededRng(gameSeed ^ 0xE0A1);
-      env.reset(gameSeed);
+      let obs = env.reset(gameSeed);
       let done = false;
       while (!done) {
-        const obs = env.observe();
         const legal = policyActions(env, this.agent, 'play');
         const action = this.agent.actGreedy(obs, legal, () => evalRng.next(), tieBreak);
         const res = env.step(action);
+        obs = res.obs;
         done = res.done;
         if (done) {
           score += res.info.score;

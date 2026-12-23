@@ -123,7 +123,7 @@ import {
   extractFeatures,
   type SerializedLinearPolicy,
 } from '../src/rl/linearQlearning';
-import { effectiveActions, guardedTraining, policyActions, TrainingController } from '../src/rl/trainingController';
+import { type Decision, effectiveActions, guardedTraining, policyActions, TrainingController } from '../src/rl/trainingController';
 import { describeActionSets, fromLegacy, isActionSet, NO_ACTION_FILTER, toLegacy, type ActionSets } from '../src/rl/actionSets';
 import { inferTermReason, percentile } from '../src/rl/benchMetrics';
 import { REWARD_PRESETS, type RewardConfig } from '../src/rl/rewardPresets';
@@ -669,6 +669,7 @@ const saveTrainingState = (): void => {
     agent: agent.saveTrainingState(),
     policy: agent instanceof LinearQLearningAgent && loadPath ? agent.serialize(mazeId, numGhosts) : null,
     env: env.saveState(),
+    decision: nextDecision,
     rng: rng.position,
     counters: { totalSteps, episodes, totalWins, lastEvalStep, elapsedMs: Date.now() - startedAt, episodeElapsedMs: Date.now() - episodeStartedAt },
     stats: trainer.stats,
@@ -812,9 +813,15 @@ if (diagnosticLog) {
   console.log(`[diagnostic] writing one-episode step log to ${diagnosticLogPath}`);
 }
 
+// The last step already computed what the next one starts from. Nothing else in
+// this file moves `env` or changes its settings (evaluations use their own
+// board), so only a new episode clears it. A resume restores it: computing it
+// again would count the same route decision twice in env.routeStats.
+let nextDecision: Decision | null = resumed?.decision ?? null;
+
 const stepOnce = (): boolean => {
-  const obs = env.observe();
-  const legal = policyActions(env, agent);
+  const obs = nextDecision?.obs ?? env.observe();
+  const legal = nextDecision?.legal ?? policyActions(env, agent);
   const randomDraws: number[] = [];
   const epsForDecision = effectiveEpsilon(obs);
   const action = agent.act(obs, legal, () => {
@@ -832,6 +839,7 @@ const stepOnce = (): boolean => {
   const res = env.step(action);
   const nextLegal = res.done ? [] : policyActions(env, agent);
   agent.update(obs, action, res.reward, res.obs, res.done, nextLegal, tdClip);
+  nextDecision = res.done ? null : { obs: res.obs, legal: nextLegal };
   totalSteps += 1;
   stepsSinceReport += 1;
   if (diagnosticLog) {
@@ -943,11 +951,10 @@ const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
   for (let i = 0; i < evalEpisodes; i += 1) {
     const gameSeed = seedBase + i;
     const evalRng = new SeededRng(gameSeed ^ 0xE0A1);
-    evalEnv.reset(gameSeed);
+    let obs = evalEnv.reset(gameSeed);
     const path = replay ? [] as Action[] : undefined;
     let done = false;
     while (!done) {
-      const obs = evalEnv.observe();
       observationCount++;
       bucketCount[obs.pelletsRemainingBucket]++;
       if (obs.nearestPelletDir === 4) {
@@ -960,6 +967,7 @@ const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
       const replayLegal = path ? evalEnv.getLegalActionIndices() : undefined;
       path?.push(a);
       const r = evalEnv.step(a);
+      obs = r.obs;
       done = r.done;
       if (done) {
         scores.push(r.info.score);

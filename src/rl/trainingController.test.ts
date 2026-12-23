@@ -1,9 +1,10 @@
 import { describe, expect, test, vi } from 'vitest';
+import { directionToAction } from '../engine/types';
 import { PacmanEnvironment } from '../env/environment';
 import { observationKey } from '../env/observation';
 import { QLearningAgent } from './qlearning';
 import { LinearQLearningAgent } from './linearQlearning';
-import { TrainingController } from './trainingController';
+import { policyActions, TrainingController } from './trainingController';
 
 const build = (params: Partial<Parameters<PacmanEnvironment['setParams']>[0]> = {}) => {
   const env = new PacmanEnvironment();
@@ -49,6 +50,74 @@ describe('TrainingController', () => {
 
     expect(run(true)).toEqual(run(false));
   });
+  describe('reusing the next decision within a batch', () => {
+    const linear = () => {
+      const env = new PacmanEnvironment();
+      env.setParams({ maxEpisodeSteps: 60, escapeFeatures: true });
+      env.reset(42);
+      const agent = new LinearQLearningAgent({ alpha: 0.02, gamma: 0.9, epsilon: 0.3, epsilonDecay: 1, epsilonMin: 0 },
+        false, { train: 'endgame', play: 'endgame' }, true);
+      const trainer = new TrainingController(env, agent);
+      trainer.setSeed(1);
+      return { env, agent, trainer };
+    };
+    /** Check every decision against a fresh look at the board. Returns how many were checked. */
+    const checkDecisions = ({ env, agent }: ReturnType<typeof linear>) => {
+      const act = agent.act.bind(agent);
+      return vi.spyOn(agent, 'act').mockImplementation((obs, legal, random) => {
+        expect(obs).toEqual(env.observe());
+        expect(legal).toEqual(policyActions(env, agent));
+        return act(obs, legal, random);
+      });
+    };
+    const frame = (run: ReturnType<typeof linear>, steps: number, renderEvery: number, onFrame: () => void) => {
+      const raf = vi.fn((_callback: FrameRequestCallback) => 0);
+      vi.stubGlobal('requestAnimationFrame', raf);
+      try {
+        run.trainer.start(() => steps, () => renderEvery, onFrame);
+        raf.mock.calls[0][0](1);
+        run.trainer.stop();
+      } finally { vi.unstubAllGlobals(); }
+    };
+
+    test('matches separate single steps across episodes, with half the observations', () => {
+      const batch = linear(), single = linear();
+      const observe = vi.spyOn(batch.env, 'observe');
+      batch.trainer.runSteps(300);
+      for (let i = 0; i < 300; i += 1) single.trainer.singleStep();
+      const episodes = batch.trainer.stats.episodeLengths.length;
+      expect(episodes).toBeGreaterThan(3);
+      // One per step, plus the reset and the first look of each new episode.
+      expect(observe.mock.calls.length).toBeLessThanOrEqual(300 + 1 + 2 * episodes);
+      expect(batch.agent.saveTrainingState()).toEqual(single.agent.saveTrainingState());
+      expect(batch.env.saveState()).toEqual(single.env.saveState());
+      expect(batch.trainer.stats).toEqual(single.trainer.stats);
+    });
+
+    test('always decides from the current board, across batches, resets and settings changes', () => {
+      const run = linear();
+      const decisions = checkDecisions(run);
+      run.trainer.runSteps(100);
+      run.env.step(directionToAction('up')); // a manual move
+      run.trainer.runSteps(5);
+      run.env.reset(7);
+      run.trainer.runSteps(5);
+      run.env.setParams({ escapeFeatures: false, corridorExitFeature: true });
+      run.trainer.runSteps(5);
+      expect(decisions).toHaveBeenCalledTimes(115);
+    });
+
+    test('drops it after a render callback and between frames', () => {
+      const run = linear();
+      const decisions = checkDecisions(run);
+      let seed = 100;
+      frame(run, 30, 10, () => { run.env.reset(seed); seed += 1; });
+      run.env.step(directionToAction('down'));
+      frame(run, 10, 1_000, () => {});
+      expect(decisions).toHaveBeenCalledTimes(40);
+    });
+  });
+
   // C4: evaluate() uses a dedicated, freshly-seeded RNG each call, so repeated
   // calls with no training in between are identical (no drift from consuming a
   // shared stream).
