@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { PacmanEnvironment } from '../src/env/environment';
-import { LinearQLearningAgent, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
+import { buildLinearAgent, preparePolicyEnv } from '../src/rl/policySchema';
 import { SeededRng } from '../src/engine/prng';
 import { captureFeatures } from './capture-features';
 
@@ -10,9 +10,9 @@ if (!policyPath || !modelPath || !outputPath || !['predict', 'strict', 'combined
 }
 const firstSeed = Number(seedArg), games = Number(countArg), setting = Number(settingArg);
 if (![firstSeed, games, setting].every(Number.isFinite) || !Number.isSafeInteger(firstSeed) || !Number.isSafeInteger(games) || games < 1 || setting < 0 || setting > 1) throw new Error('invalid arguments');
-const policy = JSON.parse(readFileSync(policyPath, 'utf8')) as SerializedLinearPolicy;
-const agent = new LinearQLearningAgent(policy.hyper);
-if (!agent.load(policy, 2)) throw new Error('invalid policy');
+const policy = JSON.parse(readFileSync(policyPath, 'utf8'));
+const loaded = buildLinearAgent(policy, { hyper: policy.hyper });
+const { agent } = loaded;
 const model = JSON.parse(readFileSync(modelPath, 'utf8')).runs.spatial[0].parameters as [number[][], number[], number[], number];
 const immediate = immediatePath ? JSON.parse(readFileSync(immediatePath, 'utf8')).runs.spatial[0].parameters as typeof model : undefined;
 const safe = safeArg === undefined ? 0.1 : Number(safeArg);
@@ -28,6 +28,7 @@ const predict = (x: number[], weights: typeof model): number => {
   return 1 / (1 + Math.exp(-z));
 };
 const env = new PacmanEnvironment();
+preparePolicyEnv(env, loaded);
 const rows: object[] = [];
 for (let game = 0; game < games; game++) {
   const seed = firstSeed + game;

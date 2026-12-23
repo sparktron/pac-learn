@@ -106,6 +106,9 @@ export interface SerializedPolicy {
   visitTable?: Record<string, number[]>;
 }
 
+/** Everything a tabular agent needs to continue training exactly. */
+export type TabularTrainingState = ReturnType<QLearningAgent['saveTrainingState']>;
+
 export class QLearningAgent {
   /** Tie-break this agent should be evaluated with. See T4 evidence above. */
   readonly defaultEvalTieBreak: GreedyTieBreak = DEFAULT_EVAL_TIE_BREAK;
@@ -397,5 +400,42 @@ export class QLearningAgent {
       this.visits.set(key, v ? new Uint32Array(v) : new Uint32Array(4));
     }
     return true;
+  }
+
+  /** The table is packed into flat arrays: a long run has hundreds of thousands of states. */
+  saveTrainingState() {
+    const keys = new Float64Array(this.q.size);
+    const q = new Float32Array(this.q.size * 4);
+    const visits = new Uint32Array(this.q.size * 4);
+    let i = 0;
+    for (const [key, values] of this.q) {
+      keys[i] = key;
+      q.set(values, i * 4);
+      const counts = this.visits.get(key);
+      if (counts) visits.set(counts, i * 4);
+      i += 1;
+    }
+    return {
+      algorithm: 'tabular' as const,
+      hyper: { ...this.hyper },
+      keys, q, visits,
+      pending: this.nStepBuffer.snapshot(),
+      loadedNumGhosts: this.loadedNumGhosts,
+      trainedNumGhosts: this.trainedNumGhosts,
+    };
+  }
+
+  /** Continue exactly from saveTrainingState(). */
+  restoreTrainingState(state: TabularTrainingState): void {
+    this.hyper = { ...state.hyper };
+    this.q.clear();
+    this.visits.clear();
+    state.keys.forEach((key, i) => {
+      this.q.set(key, state.q.slice(i * 4, i * 4 + 4));
+      this.visits.set(key, state.visits.slice(i * 4, i * 4 + 4));
+    });
+    this.nStepBuffer.restore(state.pending);
+    this.loadedNumGhosts = state.loadedNumGhosts;
+    this.trainedNumGhosts = state.trainedNumGhosts;
   }
 }

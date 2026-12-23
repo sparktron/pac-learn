@@ -34,6 +34,9 @@ export interface RunManifest {
   checkpoint: { path: string; sha256: string };
   /** Training runs only: how the run ended. */
   status?: { reason: string; totalSteps: number };
+  /** Set when the run was continued with resume=: each continuation's first
+   *  step, and the code that trained up to it. `code` is the last process's. */
+  resumed?: Array<{ at: string; totalSteps: number; previousCode: RunManifest['code'] }>;
   /**
    * Set only on a manifest written afterwards for a run from before
    * manifests (scripts/adopt-run.ts). Code, runtime and training environment

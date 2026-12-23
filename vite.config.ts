@@ -16,8 +16,8 @@ const removeScriptCrossorigin = () => ({
 
 // Walks bench-out/ for the most recently modified policy file (prefers merged
 // federated outputs, falls back to per-run snapshots) and streams it to the
-// browser as /trained-policy.json so the UI's "trained" preset can resume
-// from the latest training checkpoint without manual file uploads.
+// browser as /trained-policy.json so the UI's "trained" preset can load
+// the latest trained weights without manual file uploads.
 const serveTrainedPolicy = () => ({
   name: 'serve-trained-policy',
   configureServer(server: { middlewares: { use: (path: string, handler: (req: unknown, res: { statusCode: number; setHeader: (k: string, v: string) => void; end: (b?: string) => void; }) => void) => void } }) {

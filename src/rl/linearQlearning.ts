@@ -237,6 +237,10 @@ export function featureCount(corridorExitFeature = false, escapeFeatures = false
   return NUM_FEATURES + Number(corridorExitFeature) + (escapeFeatures ? ESCAPE_FEATURES_PER_ACTION : 0);
 }
 
+/** Everything a linear agent needs to continue training exactly. A policy file
+ *  holds only the weights and settings, so loading one is a warm start. */
+export type LinearTrainingState = ReturnType<LinearQLearningAgent['saveTrainingState']>;
+
 export class LinearQLearningAgent {
   /**
    * The shared weight vector (D8): Q(s, a) = w · f(s, a). One vector for all
@@ -546,12 +550,44 @@ export class LinearQLearningAgent {
     this.trainedNumGhosts = data.numGhostsEncoded ?? null;
     this.w.set(weights);
     this.discardPendingTransitions();
-    // D9: the target isn't serialized — resync it to the loaded weights so
-    // resumed training starts from "just synced" instead of a stale/zero
-    // target fighting the freshly-loaded online weights.
+    // D9: a policy file has no target weights, so loading one is a warm start:
+    // sync the target to the loaded weights rather than leave a stale/zero
+    // target fighting them. restoreTrainingState() keeps the real target.
     this.wTarget.set(this.w);
     this.stepsSinceSync = 0;
     return true;
+  }
+
+  saveTrainingState() {
+    return {
+      algorithm: 'linear' as const,
+      version: this.featureSchemaVersion,
+      hyper: { ...this.hyper },
+      w: this.w.slice(),
+      wTarget: this.wTarget.slice(),
+      stepsSinceSync: this.stepsSinceSync,
+      pending: this.nStepBuffer.snapshot(),
+      trainActions: this.trainActions,
+      playActions: this.playActions,
+      loadedNumGhosts: this.loadedNumGhosts,
+      trainedNumGhosts: this.trainedNumGhosts,
+    };
+  }
+
+  /** Continue exactly from saveTrainingState(). Throws when the features differ. */
+  restoreTrainingState(state: LinearTrainingState): void {
+    if (state.version !== this.featureSchemaVersion || state.w.length !== this.w.length) {
+      throw new Error(`training state has feature schema ${state.version}; this agent uses ${this.featureSchemaVersion}`);
+    }
+    this.hyper = { ...state.hyper };
+    this.w.set(state.w);
+    this.wTarget.set(state.wTarget);
+    this.stepsSinceSync = state.stepsSinceSync;
+    this.nStepBuffer.restore(state.pending);
+    this.trainActions = state.trainActions;
+    this.playActions = state.playActions;
+    this.loadedNumGhosts = state.loadedNumGhosts;
+    this.trainedNumGhosts = state.trainedNumGhosts;
   }
 }
 

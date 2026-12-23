@@ -35,8 +35,8 @@
 #   # Labeled AB test, 16 workers, curriculum on
 #   ./scripts/run-parallel.sh -j 16 desc=ab-3a durationMin=30 endgameCurriculum=0.2
 #
-#   # Resume from a merged policy
-#   ./scripts/run-parallel.sh durationMin=120 desc=resume \
+#   # Warm start from a merged policy (its weights only, as a new run)
+#   ./scripts/run-parallel.sh durationMin=120 desc=warm \
 #     loadPolicy=bench-out/<prior>/policy-merged.json
 #
 # Output structure:

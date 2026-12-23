@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { PacmanEnvironment } from '../src/env/environment';
-import { LinearQLearningAgent, extractFeatures, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
+import { extractFeatures } from '../src/rl/linearQlearning';
+import { loadAgent } from '../src/rl/lookahead';
 import { SeededRng } from '../src/engine/prng';
 import type { Action } from '../src/engine/types';
 import { captureFeatures } from './capture-features';
@@ -12,9 +13,8 @@ const firstSeed = Number(firstSeedArg ?? 11000000);
 const games = Number(gamesArg ?? 20);
 const stride = Number(strideArg ?? 15);
 if (![firstSeed, games, stride].every(Number.isSafeInteger) || games < 1 || stride < 1) throw new Error('invalid seed, game count or stride');
-const policy = JSON.parse(readFileSync(policyFile, 'utf8')) as SerializedLinearPolicy;
-const agent = new LinearQLearningAgent(policy.hyper);
-if (!agent.load(policy, 2)) throw new Error('invalid two-ghost linear policy');
+// Rows hold the default features, so loadAgent refuses other schemas.
+const agent = loadAgent(JSON.parse(readFileSync(policyFile, 'utf8')));
 const env = new PacmanEnvironment();
 const replay = new PacmanEnvironment();
 const rows: object[] = [];

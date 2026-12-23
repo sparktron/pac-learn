@@ -4373,3 +4373,205 @@ benchmark.
 setting per behavior. Keep the old switch as a read-only mapping, and prove
 the mapping with weight hashes from the previous code rather than only unit
 tests.
+
+## 2026-12-22 — Policy files choose their own agent and environment (phase 2A, part 2)
+
+**Context and hypothesis.** Every caller built a linear agent from its own
+guess of the feature flags and then asked `load()` whether the weights fit. The
+GUI always guessed the nine default features, so it could not load the archived
+schema-8 policies. It also ignored the file's maze, and the environment falls
+back to the first maze when an id is unknown. Hypothesis: reading and checking
+the file's metadata first fixes this without changing any run that already
+worked.
+
+**Change.**
+
+- `src/rl/policySchema.ts` validates a file (schema 6–9, features, maze, ghost
+  count, action sets, weight count) and gives a reason for each refusal.
+  `buildLinearAgent` then builds the matching agent.
+- GUI: loading a linear policy replaces the agent and sets the maze, ghost
+  count and features from the file. A refused file changes nothing. Switching
+  algorithm returns to the default features. Exploration settings are kept, and
+  Reset Q restores the preset action sets, both as before.
+- `overnight-bench.ts`: with `loadPolicy`, the maze, ghosts and features default
+  to the file's. A flag that contradicts the ghosts or features aborts. An
+  explicit different `maze=` warns and continues, as a deliberate transfer. An
+  unknown `maze=` now aborts for every run.
+- The diagnostic scripts use the same loader and refuse a policy trained on a
+  maze or ghost count they do not run. `loadAgent`, used by the lookahead tools
+  and the capture collector, accepts only default-feature classic policies with
+  two ghosts.
+
+**Validation.**
+
+- Bench against an export of `e7f8755`, 20k steps, 50 eval games. Weights and
+  non-timing summary fields were identical in all four pairs. Hashes are the
+  first 8 hex digits of SHA-256 over the compact JSON weights, so they are not
+  comparable with the hashes in the previous entry.
+
+| Run | Weights, old = new |
+|---|---|
+| defaults | bd5970b1 |
+| `routeGuard=0` | 60ad741f |
+| warm start, `linear-endgame-seed31.json` | 068b3333 |
+| warm start, schema 8 (old code needs `escapeFeatures=1`) | 7d1949ad |
+
+- The old bench refused the schema-8 file without the flag. The new one refuses
+  an unknown maze, `escapeFeatures=0` on that file, and `ghosts=3` on a
+  two-ghost file.
+- The capture collector wrote byte-identical output (2 games, 4 rows).
+- Browser: `bench-out/indep/gate1/f1-31` loaded with the Q-value view open,
+  saved back with identical weights, trained further as schema 8, and won 46 of
+  50 unfiltered evaluation games. A copy relabelled `corridors` with one ghost
+  moved the board there. A copy with an unknown maze was refused.
+- Learning smoke passed (200/200). Typecheck, lint, tests and build pass.
+
+**Failures and surprises.**
+
+- The shipped-policy GUI test held the watch callback from before the load.
+  Loading now restarts the watch loop, so the test takes the latest callback.
+- With the machine at load 50–60 from other jobs, full test runs timed out in a
+  different UI test each time. Those files passed when rerun with two workers.
+
+**Limitations.** The migrated diagnostic scripts other than the collector were
+typechecked but not rerun against their old output. Tabular files still take
+only their ghost count from the file, not their maze.
+
+**Decision.** Use `policySchema.ts` for every linear policy file. No training
+default changed.
+
+**Remaining 2A work.** GUI-controller versus bench parity test; warm starts
+versus reproducible resumes; next-observation reuse with its own benchmark.
+
+**Lesson.** A file that records how it was made should configure its reader.
+When each reader guesses, a wrong guess is either an unexplained refusal or a
+run on the wrong environment.
+
+## 2026-12-22 — The GUI and the bench train identically (phase 2A, part 3)
+
+**Context and hypothesis.** `overnight-bench.ts` has its own copy of the
+training step, the evaluation loop and the setup. The GUI uses
+`TrainingController`. Nothing checked that the two agree, so a change to one
+could make bench evidence wrong for the GUI. Hypothesis: from the same seed they
+give the same moves, weights and evaluation results. Any difference would refute
+it.
+
+**Change.** `src/benchParity.test.tsx` renders the real app, clicks Start, Save
+policy and Evaluate, and runs the real bench as a separate process. Both train
+for 3,000 steps, which includes one target-network sync, then play 50
+evaluation games. It compares:
+
+- every logged move: positions before it, action, reward to two decimals, done
+- each finished episode's score and length
+- the saved policy: exact weights or Q-table, visit counts, exploration rate and
+  action sets
+- evaluation average score, average length, wins and captures
+
+The bench logs moves only when an episode ends. The unfinished last episode is
+therefore checked through the policy alone.
+
+**Result.** No difference in any of the four setups:
+
+| Setup | Seed |
+|---|---|
+| Defaults: guarded linear | 7 |
+| Tabular | 31 |
+| Warm start, escape features, unfiltered training, filtered play | 43 |
+| Warm start, `corridors` maze, one ghost | 43 |
+
+**Can the test fail?** Eight faults were planted one at a time in scratch copies.
+Each was caught by at least one setup: bench TD clip off, evaluation tie seed
+changed, unfiltered next actions, one extra random draw per episode, GUI start
+without reseeding, GUI start without a new board, GUI alpha 0.021, and GUI
+evaluation with the training action set.
+
+**Failures and surprises.**
+
+- The first version recorded every environment step and ran out of memory. The
+  route planner steps simulated copies of the board through the same class. The
+  recorder now wraps only the app's own board.
+- No single setup catches everything. The missing reseed passes at the default
+  seed, and wrong play filters show only when the training and play sets differ.
+- Reading the code found one difference that affects nothing: the bench stored
+  each episode's exploration rate before decay and the GUI after. The bench never
+  reads that list. It now uses the GUI's order.
+
+**Validation.** All 412 tests, typecheck, lint, build and learning smoke pass.
+The parity file takes about 13 s alone and runs in CI with `npm test`.
+
+**Limitations.** Three thousand steps cannot rule out a difference that appears
+only later. Endgame curriculum and other bench-only options have no GUI
+equivalent and are not compared. GUI settings edited during training are not
+covered.
+
+**Decision.** Keep the two loops separate, with this test guarding them. Bench
+results for these setups can be used as evidence for the GUI. No training
+default changed.
+
+**Remaining 2A work.** Warm starts versus reproducible resumes; next-observation
+reuse with its own benchmark.
+
+**Lesson.** When two copies of a loop must agree, run both real programs and
+compare them, then plant faults to show that the comparison can fail.
+
+## 2026-12-22 — Resuming a run exactly, separately from warm starts
+
+**Context.** Continuing training from a policy file loses the decayed exploration
+rate, target weights and sync counter, unfinished n-step returns, random streams,
+the game in progress and all counters. Scripts and the GUI still called this
+"resume". The review asked for the two to be told apart.
+
+**Hypothesis.** If all of that state is saved, a stopped and continued run ends
+exactly where an uninterrupted run does. Any difference in the final weights,
+target, random streams, game, episodes or evaluations would disprove it.
+
+**Change.**
+
+- The bench writes `training-state.bin` at each snapshot and at the end.
+  `resume=<outDir>` continues from it in the same directory. Limits may change;
+  a changed training flag or default stops the resume with an error.
+- Log rows written after the last snapshot are trimmed, because the resumed run
+  repeats them. The manifest records each resume.
+- `loadPolicy=` is unchanged and is now called a warm start. The GUI button that
+  said "Resume" says "Start", since it begins a new game. The GUI has no exact
+  resume.
+
+**Validation.** `src/benchResume.test.ts` runs the real bench and compares each
+continued run with an uninterrupted one.
+
+| Setup | Stops (steps) | Total | Result |
+|---|---|---|---|
+| Defaults: guarded linear | 1,501 and 3,207 | 4,600 | identical |
+| Tabular, 3-step returns, curriculum, decaying floor | 1,501 and 3,207 | 4,600 | identical |
+| Warm-started 14-feature linear, 4-step returns, original file deleted | 1,501 | 3,200 | identical |
+| Tabular, SIGKILL after a snapshot | wherever killed | 2,000 more | identical |
+
+In the first three, a warm start from the same stop gave different agent state. A
+separate manual check, default setup stopped by SIGTERM at 255,000 steps and
+continued for 3,000, gave the same policy file as an uninterrupted run. Runs of
+40,000 steps with the code before and after this change gave the same policy,
+episodes and evaluations for linear and tabular.
+
+**Can the test fail?** Twelve faults were planted one at a time in scratch copies,
+such as a lost target network, sync counter, n-step buffer or random stream.
+Each was caught; an unmodified copy passed.
+
+**Failures and surprises.**
+
+- No single setup caught every fault. Lost n-step returns show only with
+  `nStep` above 1, for example.
+- Stopping runs a final evaluation, so a continued run has one extra row in
+  `evals.csv` per stop. It does not affect training.
+
+**Limitations.** Runs stopped before this change have no saved state and can only
+be warm-started. A run with `snapshotEvery=0` that crashes cannot be resumed. Runs
+that write diagnostic logs save no state. If the code changed between stop and
+resume the bench warns but continues, so exactness is then not guaranteed.
+
+**Decision.** Use `resume=` to extend or recover a run and `loadPolicy=` to begin
+a new one from old weights. No training default changed.
+
+**Remaining 2A work.** Next-observation reuse with its own benchmark.
+
+**Lesson.** A policy file is not a checkpoint. Prove a resume by comparing it with
+a run that never stopped, not by checking that it loads.

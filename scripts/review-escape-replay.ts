@@ -8,19 +8,19 @@ import { readFileSync } from 'node:fs';
 import { SeededRng } from '../src/engine/prng';
 import { PacmanEnvironment } from '../src/env/environment';
 import { ESCAPE_FEATURES_PER_ACTION } from '../src/env/escapeRoutes';
-import { LinearQLearningAgent, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
+import { buildLinearAgent, preparePolicyEnv } from '../src/rl/policySchema';
 
 type Row = { seed: number; outcome: 'capture' | 'clear' | 'timeout'; steps: number; left: number };
 const [path, panel, mode] = process.argv.slice(2);
 if (!path || !panel || (mode && mode !== 'captures-only')) throw Error('Expected POLICY MERGED [captures-only]');
-const policy: SerializedLinearPolicy = JSON.parse(readFileSync(path, 'utf8'));
+const policy = JSON.parse(readFileSync(path, 'utf8'));
 const { summary, rows }: { summary: { planner: string; games: number }; rows: Row[] } =
   JSON.parse(readFileSync(panel, 'utf8'));
+const loaded = buildLinearAgent(policy, { hyper: policy.hyper });
+const { agent } = loaded;
 const env = new PacmanEnvironment();
-env.setParams({ escapeFeatures: true });
-const agent = new LinearQLearningAgent(policy.hyper, false, undefined, true);
-if (policy.algorithm !== 'linear-qlearning' || policy.mazeId !== env.params.mazeId || !agent.load(policy, 2)
-  || summary.planner !== 'none' || !rows.length || rows.length !== summary.games
+preparePolicyEnv(env, loaded);
+if (!loaded.schema.escapeFeatures || summary.planner !== 'none' || !rows.length || rows.length !== summary.games
   || new Set(rows.map(r => r.seed)).size !== rows.length) throw Error('Expected Gate 1 features policy and unfiltered panel');
 
 const windows = [1, 4, 8, 16].map(ticks => ({ ticks, disagreed: 0, survived: 0 }));

@@ -1,7 +1,8 @@
 import { SeededRng } from '../engine/prng';
 import type { Action } from '../engine/types';
-import type { PacmanEnvironment } from '../env/environment';
-import { LinearQLearningAgent, type SerializedLinearPolicy } from './linearQlearning';
+import { defaultParams, type PacmanEnvironment } from '../env/environment';
+import type { LinearQLearningAgent, SerializedLinearPolicy } from './linearQlearning';
+import { buildLinearAgent, requirePolicyEnv } from './policySchema';
 import { captureFeatures } from './captureFeatures';
 
 export type Head = [number[][], number[], number[], number];
@@ -15,9 +16,11 @@ export function score(x: number[], [w, b, v, c]: Head) {
   return z;
 }
 
+/** The lookahead tools run the default two-ghost classic observation. */
 export function loadAgent(policy: SerializedLinearPolicy) {
-  const agent = new LinearQLearningAgent(policy.hyper);
-  if (!agent.load(policy, 2)) throw new Error('invalid two-ghost linear policy');
+  const { agent, schema } = buildLinearAgent(policy, { hyper: policy.hyper });
+  requirePolicyEnv(schema, defaultParams);
+  if (schema.corridorExitFeature || schema.escapeFeatures) throw new Error('Expected a linear policy with the default features');
   return agent;
 }
 

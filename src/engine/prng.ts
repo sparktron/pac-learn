@@ -11,6 +11,9 @@ export class SeededRng {
     return copy;
   }
 
+  /** The stream position. `new SeededRng(rng.position)` continues the stream. */
+  get position(): number { return this.state; }
+
   next(): number {
     // Wrap on every draw. An unbounded JS number loses low bits after
     // about 4.9M draws, changing the stream in long training runs.

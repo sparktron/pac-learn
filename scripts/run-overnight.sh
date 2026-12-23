@@ -16,7 +16,7 @@
 #                  before running. Without --clean, the script aborts on
 #                  collision (Option A) — prevents accidentally mixing
 #                  data from two separate executions in one folder.
-#   policy.json    optional explicit seed policy for the resume/mismatch
+#   policy.json    optional explicit seed policy for the warm-start/mismatch
 #                  runs. If omitted, the script auto-picks run1's policy
 #                  from the *current* top-level after run1 completes.
 #                  Cross-experiment policies must be passed explicitly.
@@ -24,7 +24,7 @@
 # Output structure:
 #   bench-out/<YYYYMMDD-HHMMSS>-<desc>/
 #     run1-baseline/                policy-latest.json, episodes.csv, evals.csv, summary.json
-#     run2-resume/                  …
+#     run2-resume/                  … (a warm start; name kept to match older results)
 #     run3-explore/                 …
 #     run4-2ghosts/                 …
 #     run5-4ghosts/                 …
@@ -34,7 +34,7 @@
 #   ./scripts/run-overnight.sh                                  # 8 hour default
 #   ./scripts/run-overnight.sh totalTime=240 desc=quick         # 4 hour, labeled
 #   ./scripts/run-overnight.sh --clean desc=overnight           # wipe & redo
-#   ./scripts/run-overnight.sh desc=resume bench-out/prior/run1-baseline/policy-latest.json
+#   ./scripts/run-overnight.sh desc=warm bench-out/prior/run1-baseline/policy-latest.json
 #
 # Ctrl-C at any time: the current sub-run flushes its policy + summary, then
 # the script exits cleanly (remaining sub-runs are skipped).
@@ -89,7 +89,7 @@ mkdir -p "$TOP_LEVEL"
 echo "[setup] top-level: $TOP_LEVEL"
 
 # ---- seed policy resolution ----
-# Strategy: explicit > current top-level > nothing (skip resume runs).
+# Strategy: explicit > current top-level > nothing (skip warm-start runs).
 # Crossing across top-level folders is intentional — see analysis of the
 # old auto-detect-across-bench-out bug that silently mixed two executions.
 SEED_POLICY=""
@@ -173,7 +173,7 @@ run "run1-baseline" \
 # seed was passed at script invocation).
 maybe_pick_seed_from_current
 
-# ── Run 2: resume from seed policy ───────────────────────────────
+# ── Run 2: warm start from seed policy ───────────────────────────────
 if [[ -n "$SEED_POLICY" ]]; then
   run "run2-resume" \
     ghosts=3 eps=0.05 \

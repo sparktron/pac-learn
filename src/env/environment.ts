@@ -167,6 +167,9 @@ export const potentialShapingReward = (
 const escapeGraphs = new WeakMap<object, EscapeRoutes>();
 const corridorGraphs = new WeakMap<object, CorridorExitGraph>();
 
+/** A game in progress: everything reset() and step() change, as plain data. */
+export type EnvironmentState = ReturnType<PacmanEnvironment['saveState']>;
+
 export class PacmanEnvironment {
   params: EnvParams = structuredClone(defaultParams);
   private rng = new SeededRng(42);
@@ -213,6 +216,27 @@ export class PacmanEnvironment {
   private lazyObservation = false;
   /** Counters for the selective planner (decisions, searches, simulated steps). */
   routeStats: RouteStats = { decisions: 0, searches: 0, nodes: 0 };
+
+  /**
+   * Capture the game in progress for restoreState(). Like fork(), it starts
+   * from every field, so a new one is included without being listed. The
+   * params and maze are left out: the restoring environment must have the same.
+   */
+  saveState() {
+    const { params: _params, maze: _maze, rng, world, ...fields } = this as unknown as Record<string, unknown>
+      & { rng: SeededRng; world: WorldState };
+    const { pellets, powerPellets, heatmap } = world;
+    return structuredClone({ rng: rng.position, grids: { pellets, powerPellets, heatmap }, fields });
+  }
+
+  /** Continue a game captured by saveState(). Set the same params first. */
+  restoreState(state: EnvironmentState): void {
+    this.reset(0); // builds the maze and its wall and ghost-house lookups
+    const { rng, grids, fields } = structuredClone(state);
+    Object.assign(this, fields);
+    this.rng = new SeededRng(rng);
+    Object.assign(this.world, grids);
+  }
 
   /** Fork mutable episode state. With a planner seed, never consult the live RNG. */
   fork(plannerSeed?: number): PacmanEnvironment {

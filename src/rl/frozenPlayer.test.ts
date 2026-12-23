@@ -53,3 +53,18 @@ test('compatibility pins dynamics but allows reward changes', () => {
   expect(incompatibleLookahead({ ...defaultParams, numGhosts: 3, pacmanSpeed: 2 })).toEqual(['numGhosts=2', 'pacmanSpeed=1']);
   expect(incompatibleLookahead({ ...defaultParams, reward: { ...defaultParams.reward, winBonus: 123 } })).toEqual([]);
 });
+
+test('escape observations left on by a loaded policy do not change the frozen player', () => {
+  const run = (escapeFeatures: boolean) => {
+    const env = new PacmanEnvironment();
+    env.setParams({ escapeFeatures });
+    env.reset(61000002);
+    expect(env.observe().escapeActionFeatures !== undefined).toBe(escapeFeatures);
+    const player = new FrozenLookaheadPlayer(7, 11);
+    const actions: Action[] = [];
+    do actions.push(player.decide(env).selected); while (!env.step(actions[actions.length - 1]).done);
+    return actions;
+  };
+  expect(incompatibleLookahead({ ...defaultParams, escapeFeatures: true })).toEqual([]);
+  expect(run(true)).toEqual(run(false));
+});

@@ -19,8 +19,11 @@ export const trainingSpeedOptions = Object.keys(trainingSpeedPresets) as Trainin
 
 export interface TrainingLoop {
   isTraining: boolean;
-  /** Start/resume the rAF training loop. reseed=false preserves the trainer's
-   *  RNG stream (used when auto-resuming across a structural change). */
+  /** Start the rAF training loop on a new game. After a stop this is a warm
+   *  start: the agent keeps its weights and exploration rate, but the unfinished
+   *  episode is dropped and the random stream restarts from the seed, unless
+   *  reseed=false (used when auto-restarting across a structural change). Only
+   *  the bench can continue a run exactly (resume=). */
   startTraining: (reseed?: boolean) => void;
   stopTraining: () => void;
   /** Stop the loop, mark idle, and clear trainer stats + the stats cursor.
@@ -96,7 +99,7 @@ export function useTrainingLoop({
     trainer.stop();
     if (reseed) trainer.setSeed(seed);
     trainer.startEpisode(seed);
-    // N7: pin the numGhosts the Q-table is trained against (idempotent on resume).
+    // N7: pin the numGhosts the Q-table is trained against (idempotent on a restart).
     agent.setTrainedNumGhosts(numGhosts);
     setIsTraining(true);
     lastStatsLengthRef.current = trainer.stats.episodeScores.length;

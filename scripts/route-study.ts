@@ -9,7 +9,8 @@ import type { Action } from '../src/engine/types';
 import { PacmanEnvironment } from '../src/env/environment';
 import { supportsRouteGuard } from '../src/env/escapeRoutes';
 import { LINEAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
-import { LinearQLearningAgent, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
+import { LinearQLearningAgent } from '../src/rl/linearQlearning';
+import { buildLinearAgent, requirePolicyEnv } from '../src/rl/policySchema';
 
 const [output, baseArg, gamesArg, ...paths] = process.argv.slice(2);
 const base = Number(baseArg), games = Number(gamesArg);
@@ -70,11 +71,13 @@ if (paths[0] === '--recovery') {
   }
 } else {
   for (const path of paths.length ? paths : ['zero']) {
-    const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS);
+    let agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS);
     if (path !== 'zero') {
-      const file: SerializedLinearPolicy = JSON.parse(readFileSync(path, 'utf8'));
-      if (file.algorithm !== 'linear-qlearning' || file.mazeId !== env.params.mazeId || !agent.load(file, 2))
-        throw new Error('Incompatible weights in ' + path);
+      const loaded = buildLinearAgent(JSON.parse(readFileSync(path, 'utf8')), { hyper: LINEAR_HYPER_DEFAULTS });
+      requirePolicyEnv(loaded.schema, env.params);
+      // This study runs the default observation; it cannot score feature variants.
+      if (loaded.schema.corridorExitFeature || loaded.schema.escapeFeatures) throw new Error('Expected default features in ' + path);
+      agent = loaded.agent;
     }
     for (const guarded of [false, true]) {
       rows.push(await evaluate(path, (legal, random) => agent.actGreedy(env.observe(), legal, random), guarded));

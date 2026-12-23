@@ -41,6 +41,15 @@ export class NStepReturnBuffer {
     this.pending = [];
   }
 
+  /** Transitions still waiting for their n-step return, for a training state. */
+  snapshot(): NStepTransition[] {
+    return structuredClone(this.pending);
+  }
+
+  restore(pending: readonly NStepTransition[]): void {
+    this.pending = structuredClone([...pending]);
+  }
+
   private flush(): void {
     while (this.pending.length > 0) {
       this.apply(this.pending);

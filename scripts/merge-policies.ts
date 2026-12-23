@@ -16,7 +16,7 @@
  *     equal optimisticInit". Less precise (a learned value happens to equal
  *     50 is treated as untouched) but the right direction.
  *   • The output visitTable is the sum of input visits per slot — so a
- *     merged policy resumed in another federated run will weight its slots
+ *     merged policy warm-starting another federated run will weight its slots
  *     correctly against fresh workers.
  *
  * Usage:
@@ -25,7 +25,7 @@
  * Output: a SerializedPolicy at `out=`. Metadata (mazeId, numGhostsEncoded,
  * observationKeyVersion) is copied from the first input policy; timestamp
  * is set to merge time. hyper.epsilon is reset to the MAX across inputs so
- * a resumed worker explores rather than running near-greedy from a decayed
+ * a warm-started worker explores rather than running near-greedy from a decayed
  * end-of-training ε.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
