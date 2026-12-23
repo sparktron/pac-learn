@@ -15,7 +15,7 @@ import { supportsRouteGuard } from '../src/env/escapeRoutes';
 import { isRoutePlanner, STALL, SURVIVAL } from '../src/env/survivalPlanner';
 import { assertClean, checkGameSeeds } from '../src/bench/integrity';
 import { LINEAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
-import { LinearQLearningAgent, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
+import { buildLinearAgent, preparePolicyEnv } from '../src/rl/policySchema';
 import { buildManifest, codeProvenance, environmentInfo, gameRange, sha256 } from './lib/provenance';
 
 // Experiment overrides: --survival mode,depth,samples,budget[,radius]  --stall steps
@@ -37,12 +37,11 @@ assertClean(checkGameSeeds(seeds, 'game seeds'), 'planner-eval');
 codeProvenance(); // snapshot the code this process loaded, before the games run
 
 const policyText = readFileSync(policyPath, 'utf8');
-const file: SerializedLinearPolicy = JSON.parse(policyText);
+const loaded = buildLinearAgent(JSON.parse(policyText), { hyper: LINEAR_HYPER_DEFAULTS });
 const env = new PacmanEnvironment();
-if (file.escapeFeatures) env.setParams({ escapeFeatures: true });
+preparePolicyEnv(env, loaded);
 if (!supportsRouteGuard(env.params)) throw new Error('Unsupported environment');
-const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, undefined, file.escapeFeatures === true);
-if (file.algorithm !== 'linear-qlearning' || !agent.load(file, 2)) throw new Error('Incompatible policy ' + policyPath);
+const { agent } = loaded;
 
 const BUCKET_US = 10, BUCKETS = 2000;
 const hist = new Array<number>(BUCKETS + 1).fill(0);
@@ -80,7 +79,7 @@ const summary = {
 };
 console.log(JSON.stringify(summary));
 const manifest = buildManifest({
-  kind: 'eval', environment: environmentInfo(env.params), featureSchema: file.version,
+  kind: 'eval', environment: environmentInfo(env.params), featureSchema: loaded.schema.version,
   config: { planner, survival: { ...SURVIVAL }, stallSteps: STALL.steps, ties: 'SeededRng(gameSeed ^ 0xE0A1)', policyActions: 'greedy' },
   seed: null, games: gameRange(seeds), checkpoint: { path: policyPath, sha256: sha256(policyText) },
 });

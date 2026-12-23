@@ -6,6 +6,8 @@ import trained from '../policies/linear-route-seed7.json';
 import { FrozenLookaheadPlayer } from './rl/frozenPlayer';
 import { LinearQLearningAgent } from './rl/linearQlearning';
 import { PacmanEnvironment } from './env/environment';
+import { MAZES } from './mazes/mazes';
+import { LINEAR_HYPER_DEFAULTS } from './rl/hyperDefaults';
 import { OBSERVATION_KEY_VERSION } from './env/observation';
 
 // First component-test harness for the UI (ROADMAP A5 groundwork). These are
@@ -247,7 +249,8 @@ test('reset restores algorithm default exploration after decay', () => {
 test('the shipped linear policy loads onto a fresh board and clears in AI watch', async () => {
   const { container } = render(<App />);
   const intervals = vi.mocked(window.setInterval).mock.calls;
-  const watch = intervals[intervals.length - 1][0] as () => void;
+  // Loading replaces the agent, so the watch loop restarts: always take the latest.
+  const watch = () => (intervals[intervals.length - 1][0] as () => void)();
   const step = vi.spyOn(PacmanEnvironment.prototype, 'step');
   act(() => watch());
   const env = step.mock.instances[0] as PacmanEnvironment;
@@ -262,4 +265,62 @@ test('the shipped linear policy loads onto a fresh board and clears in AI watch'
   });
   expect(step.mock.results[step.mock.results.length - 1].value.info).toMatchObject({ captured: false, pelletsLeft: 0 });
   expect(screen.getByRole('status')).toHaveTextContent('Board cleared');
+});
+
+describe('loading a linear policy with its own schema', () => {
+  const otherMaze = MAZES.find((maze) => maze.id !== 'pacman-classic')!.id;
+  const escapePolicy = (mazeId: string) => {
+    const data = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, { train: 'none', play: 'escape' }, true).serialize(mazeId, 3);
+    return { ...data, weights: [data.weights[0].map((_, i) => (i + 1) / 8)] };
+  };
+  const load = (container: HTMLElement, policy: unknown) => {
+    const file = new File(['policy'], 'policy.json', { type: 'application/json' });
+    Object.defineProperty(file, 'text', { value: async () => JSON.stringify(policy) });
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+  };
+  const setup = () => {
+    vi.spyOn(window, 'alert').mockImplementation(() => {});
+    const greedy = vi.spyOn(LinearQLearningAgent.prototype, 'actGreedy');
+    const step = vi.spyOn(PacmanEnvironment.prototype, 'step');
+    const { container } = render(<App />);
+    const intervals = vi.mocked(window.setInterval).mock.calls;
+    const watch = () => act(() => (intervals[intervals.length - 1][0] as () => void)());
+    watch();
+    return {
+      container, watch,
+      env: step.mock.instances[0] as PacmanEnvironment,
+      learner: () => greedy.mock.instances[greedy.mock.instances.length - 1] as LinearQLearningAgent,
+    };
+  };
+
+  test('takes the maze, ghosts and features from the file, and switching algorithm drops the features', async () => {
+    const { container, watch, env, learner } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Q-Values' }));
+    const policy = escapePolicy(otherMaze);
+    load(container, policy);
+    await waitFor(() => expect(env.params.mazeId).toBe(otherMaze));
+    expect(screen.getByLabelText('numGhosts')).toHaveValue(3);
+    expect(env.params).toMatchObject({ numGhosts: 3, escapeFeatures: true });
+    expect(env.stepCount).toBe(0);
+    expect(env.ghosts).toHaveLength(3);
+    watch();
+    expect(learner().escapeFeatures).toBe(true);
+    expect(learner().serialize(otherMaze, 3).weights).toEqual(policy.weights);
+    expect(window.alert).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Algorithm'), { target: { value: 'tabular' } });
+    expect(env.params.escapeFeatures).toBe(false);
+  });
+
+  test('an unknown maze is refused with the reason and changes nothing', async () => {
+    const { container, watch, env, learner } = setup();
+    const before = learner();
+    load(container, escapePolicy('nowhere'));
+    // Nothing re-renders, and waitFor polls with the stubbed setInterval.
+    await act(async () => {});
+    expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('"nowhere" is not a known maze'));
+    expect(env.params).toMatchObject({ mazeId: 'pacman-classic', numGhosts: 2 });
+    expect(env.params.escapeFeatures ?? false).toBe(false);
+    watch();
+    expect(learner()).toBe(before);
+  });
 });

@@ -52,6 +52,20 @@ node ./node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- \
   outDir=bench-out/endgame-reproduction
 ```
 
+There are two ways to train further:
+
+- **Resume** (`resume=<outDir>`) continues a stopped run exactly, in the same
+  directory. The result matches a run that never stopped. After Ctrl-C it picks
+  up where it stopped; after a crash, at the last snapshot (`snapshotEvery=0`
+  takes none). Step, episode and
+  time limits count from the start of the run, so raise the one that ended it:
+  `resume=bench-out/endgame-reproduction trainingSteps=500000`. Training
+  settings cannot change.
+- **Warm start** (`loadPolicy=<policy.json>`) begins a new run from saved
+  weights, with fresh exploration, random numbers and counters. Use it to change
+  settings. In the app, **Load** and starting again after **Pause** also begin a
+  new game from the learned weights.
+
 Evaluate a saved policy on 1,000 fresh games with the following command. Its
 final argument is the shard count.
 
@@ -397,7 +411,7 @@ Switching to AI mode automatically stops any running training loop.
    - Adjust **steps/frame** at any time; the loop picks up changes immediately.
    - Adjust **renderEveryNSteps** to control how often the canvas refreshes during training (higher = faster throughput).
    - The green **● TRAINING — episode N** badge in the header shows training is active.
-4. Click **⏸️ Pause** to stop the loop without resetting the Q-table or stats.
+4. Click **⏸️ Pause** to stop the loop without resetting the Q-table or stats. Starting again keeps both but begins a new game.
 5. **💾 Save policy** downloads the current policy as JSON (`policy-<timestamp>.json`).
 6. **📂 Load** restores a compatible policy and synchronizes its encoded ghost count.
 7. **🗑️ Reset Q** clears the policy and stats.

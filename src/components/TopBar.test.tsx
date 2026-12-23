@@ -44,7 +44,7 @@ describe('TopBar', () => {
   test('both training toggles fire onToggleTraining', () => {
     const onToggleTraining = vi.fn();
     render(<TopBar {...baseProps} onToggleTraining={onToggleTraining} />);
-    fireEvent.click(screen.getByRole('button', { name: /Resume/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Start/ }));
     fireEvent.click(screen.getByRole('button', { name: /▶ Training/ }));
     expect(onToggleTraining).toHaveBeenCalledTimes(2);
   });

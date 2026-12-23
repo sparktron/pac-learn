@@ -8,11 +8,12 @@ import { FrozenLookaheadPlayer, incompatibleLookahead } from './rl/frozenPlayer'
 import { SeededRng } from './engine/prng';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { QLearningAgent, type SerializedPolicy } from './rl/qlearning';
-import { LinearQLearningAgent, type SerializedLinearPolicy } from './rl/linearQlearning';
+import { LinearQLearningAgent } from './rl/linearQlearning';
+import { buildLinearAgent, type PolicyEnvParams } from './rl/policySchema';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from './rl/hyperDefaults';
 import { policyActions, TrainingController } from './rl/trainingController';
 import { DEFAULT_TRAINING_PRESET } from './rl/trainingPreset';
-import { describeActionSets } from './rl/actionSets';
+import { describeActionSets, type ActionSets } from './rl/actionSets';
 import type { GhostAIType } from './ghosts/ghostAi';
 import { safeNum, safeLocalGet, safeLocalSet } from './uiHelpers';
 import { TelemetryPanel } from './components/TelemetryPanel';
@@ -49,6 +50,13 @@ const CnnTrainerSmokePanel = lazy(async () => {
 // presets in rl/rewardPresets.ts (D5.11). The Toggle/Field controls + the three
 // panels now live under components/ (A5 slices 4a–4c).
 
+const PRESET_ACTIONS: ActionSets = { train: DEFAULT_TRAINING_PRESET.trainActions, play: DEFAULT_TRAINING_PRESET.playActions };
+
+/** A fresh agent on the default features. Policy files build their own. */
+const createAgent = (algorithm: Algorithm): LinearQLearningAgent | QLearningAgent => (algorithm === 'linear'
+  ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, PRESET_ACTIONS)
+  : new QLearningAgent(TABULAR_HYPER_DEFAULTS));
+
 // ── Main App ───────────────────────────────────────────────
 
 export default function App(): JSX.Element {
@@ -60,7 +68,7 @@ export default function App(): JSX.Element {
   // Slice 1 (A5): env + editable params + live-apply now live in useGameEnv.
   const { env, params, setParams, rewardPreset, setRewardPreset } = useGameEnv();
   // D7.8: the algorithm selector chooses which agent backs training. Switching
-  // rebuilds the agent (and trainer) — handled via changeAlgorithm so the old
+  // replaces the agent (and trainer) — handled via changeAlgorithm so the old
   // training loop is stopped first.
   const [algorithm, setAlgorithm] = useState<Algorithm>(
     () => {
@@ -68,12 +76,9 @@ export default function App(): JSX.Element {
       return saved === 'linear' || saved === 'tabular' ? saved : DEFAULT_TRAINING_PRESET.algorithm;
     },
   );
-  const agent = useMemo(
-    () => (algorithm === 'linear'
-      ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, { train: DEFAULT_TRAINING_PRESET.trainActions, play: DEFAULT_TRAINING_PRESET.playActions })
-      : new QLearningAgent(TABULAR_HYPER_DEFAULTS)),
-    [algorithm],
-  );
+  // State, not a memo: loading a linear policy replaces the agent with one
+  // shaped by the file's feature schema.
+  const [agent, setAgent] = useState(() => createAgent(algorithm));
   const [initialEpsilon, setInitialEpsilon] = useState(agent.hyper.epsilon);
   const [tuningSlots, setTuningSlots] = useState(() => readTuningSlots(safeLocalGet(TUNING_STORAGE_KEY)));
   const [tuningStatus, setTuningStatus] = useState('');
@@ -279,7 +284,15 @@ export default function App(): JSX.Element {
     setParams((p) => ({ ...p, numGhosts: next }));
   };
 
-  // D7.8: switching algorithm rebuilds agent + trainer (useMemo). Stop the
+  // The observation features must match the agent that reads them. Apply them to
+  // the env now as well: the Q-value overlay observes during the next render,
+  // before the params effect runs.
+  const applyFeatures = (features: Pick<PolicyEnvParams, 'corridorExitFeature' | 'escapeFeatures'>): void => {
+    env.setParams(features);
+    setParams((p) => ({ ...p, ...features }));
+  };
+
+  // D7.8: switching algorithm replaces agent + trainer. Stop the
   // current loop and clear stats FIRST so the old trainer's rAF loop can't keep
   // stepping the shared env against a now-stale agent.
   const changeAlgorithm = (next: Algorithm): void => {
@@ -287,7 +300,9 @@ export default function App(): JSX.Element {
     haltAndResetStats();
     setLastWatch('');
     setInitialEpsilon((next === 'linear' ? LINEAR_HYPER_DEFAULTS : TABULAR_HYPER_DEFAULTS).epsilon);
+    applyFeatures({ corridorExitFeature: false, escapeFeatures: false });
     setAlgorithm(next);
+    setAgent(createAgent(next));
   };
 
   // D7.9: trigger a JSON download and immediately revoke the object URL so
@@ -369,41 +384,39 @@ export default function App(): JSX.Element {
     try {
       const parsed = JSON.parse(await file.text());
       if (!parsed || typeof parsed !== 'object') throw new Error('Not a JSON object.');
-      let loaded = false;
-      let policyNumGhosts: number;
+      let structure: Pick<EnvParams, 'mazeId' | 'numGhosts'>;
       if (agent instanceof LinearQLearningAgent) {
         if (parsed.algorithm !== 'linear-qlearning' || !('weights' in parsed)) {
           throw new Error('Not a linear policy. Switch Algorithm to "Tabular Q" to load a Q-table policy.');
         }
-        const policy = parsed as SerializedLinearPolicy;
-        policyNumGhosts = policy.numGhostsEncoded;
-        if (!Number.isInteger(policyNumGhosts) || policyNumGhosts < 0) {
-          throw new Error('Policy has an invalid numGhostsEncoded value.');
-        }
-        // Validate against the policy's own environment contract. Once accepted,
-        // synchronize the UI/env below; passing the old UI count here would make
-        // load() discard the policy before the structural reset could occur.
-        loaded = agent.load(policy, policyNumGhosts);
+        // Throws with the reason before anything changes. The new agent keeps
+        // the current exploration settings; Reset Q restores the preset's action
+        // sets but keeps the file's features, which the env still computes.
+        const loaded = buildLinearAgent(parsed, { hyper: agent.hyper, defaultActions: PRESET_ACTIONS });
+        const { mazeId, numGhosts, ...features } = loaded.envParams;
+        structure = { mazeId, numGhosts };
+        applyFeatures(features);
+        setAgent(loaded.agent);
       } else {
         if (!('qTable' in parsed) || !('observationKeyVersion' in parsed)) {
           throw new Error('Not a Q-table policy. Switch Algorithm to "Linear FA" to load a linear policy.');
         }
         const policy = parsed as SerializedPolicy;
-        policyNumGhosts = policy.numGhostsEncoded;
-        if (!Number.isInteger(policyNumGhosts) || policyNumGhosts < 0) {
+        const numGhosts = policy.numGhostsEncoded;
+        if (!Number.isInteger(numGhosts) || numGhosts < 0) {
           throw new Error('Policy has an invalid numGhostsEncoded value.');
         }
-        loaded = agent.load(policy, policyNumGhosts);
+        if (!agent.load(policy, numGhosts)) throw new Error('Policy is incompatible with this agent version.');
+        structure = { mazeId: params.mazeId, numGhosts };
       }
-      if (!loaded) throw new Error('Policy is incompatible with this agent version.');
 
       haltAndResetStats();
       setLastWatch('');
       setGreedyEval(null);
-      if (policyNumGhosts !== params.numGhosts) {
-        setParams((p) => ({ ...p, numGhosts: policyNumGhosts }));
+      if (structure.numGhosts !== params.numGhosts || structure.mazeId !== params.mazeId) {
+        setParams((p) => ({ ...p, ...structure }));
       } else {
-        // When the count changes the structural effect starts the new board.
+        // When the maze or count changes the structural effect starts the new board.
         // Otherwise discard any partial game played with the old weights.
         trainer.startEpisode(seed);
       }

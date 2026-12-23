@@ -12,6 +12,14 @@ This order supersedes the December 15 next steps. Retain the assisted default.
    browser and measure observation reuse. Test the existing five policies by
    action vote. Compare depth alone, all five features, clipping and guarded
    training with a matched exploration schedule.
+   - **Done:** separate action sets, and policy files that set their own
+     features, maze and ghost count in the GUI, bench and tools (schema 8
+     checked in the browser). GUI and bench training match exactly in four
+     setups (`src/benchParity.test.tsx`, runs in CI).
+     A stopped bench run can be continued exactly with `resume=<outDir>`;
+     `loadPolicy=` and the GUI are documented as warm starts.
+   - **Next:** observation reuse with its own benchmark. The arm comparisons
+     follow.
 3. Learn 4/8/16-step risk and progress on learner decisions, including risks
    taken in successful games. Score paired gains and lost clears.
 4. Only if justified, distill into a model without escape-search inputs.

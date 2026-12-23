@@ -10,8 +10,8 @@ import type { SerializedPolicy } from './qlearning';
  *     peers). Slots no worker visited stay at optimisticInit — this is the C1
  *     fix: never average a learned −90 with an untouched init 50.
  *   • The output visitTable is the sum of raw input visits per slot, so a merged
- *     policy resumed in another federated run tapers identically to a first pass.
- *   • ε is reset to the MAX across inputs so a resumed worker explores rather
+ *     policy warm-starting another federated run tapers identically to a first pass.
+ *   • ε is reset to the MAX across inputs so a warm-started worker explores rather
  *     than running near-greedy from a decayed end-of-training ε.
  *
  * Throws on: empty input, mixed observationKeyVersion, or any policy missing

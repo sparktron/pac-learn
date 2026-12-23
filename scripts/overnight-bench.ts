@@ -70,7 +70,14 @@
  *
  * Run control:
  *   seed=<n>               RNG seed (default: 7)
- *   loadPolicy=<path>      load a SerializedPolicy JSON before training
+ *   loadPolicy=<path>      warm start: begin a new run from a policy file's
+ *                          weights. Exploration rate, target weights, random
+ *                          stream, episode and counters all start fresh.
+ *   resume=<outDir>        continue a stopped run exactly, in its own outDir,
+ *                          from its training-state.bin. The run's flags are
+ *                          reused. Only episodes, trainingSteps, durationMin
+ *                          (totals for the whole run), reportEvery and
+ *                          snapshotEvery may be given to change them.
  *   outDir=<path>          output directory (default: ./bench-out)
  *   reportEvery=<sec>      progress log interval in seconds (default: 60)
  *   evalEvery=<episodes>   greedy-eval interval in episodes (default: 2000; 0=off)
@@ -94,13 +101,14 @@
  *
  * Output (in outDir):
  *   policy-latest.json     most recent snapshot (rewritten periodically + at exit)
+ *   training-state.bin     everything resume= needs, saved with each snapshot
  *   episodes.csv           per-episode: score / length / epsilon / qTableSize
  *   evals.csv              greedy eval rows: episode / avgScore / avgLen /
  *                          winRate / ... / panel (one row per panel per pass)
  *   summary.json           final summary including full config
  */
-import { mkdirSync, writeFileSync, appendFileSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { dirname, resolve, join } from 'node:path';
+import { mkdirSync, writeFileSync, appendFileSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { basename, dirname, resolve, join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
 import { PacmanEnvironment, defaultParams } from '../src/env/environment';
@@ -120,14 +128,21 @@ import { describeActionSets, fromLegacy, isActionSet, NO_ACTION_FILTER, toLegacy
 import { inferTermReason, percentile } from '../src/rl/benchMetrics';
 import { REWARD_PRESETS, type RewardConfig } from '../src/rl/rewardPresets';
 import { DEFAULT_TRAINING_PRESET, initializeTrainingEpisode } from '../src/rl/trainingPreset';
+import { buildLinearAgent, readLinearPolicySchema, type LinearPolicySchema } from '../src/rl/policySchema';
+import { MAZES } from '../src/mazes/mazes';
 import { SeededRng } from '../src/engine/prng';
 import { isRoutePlanner } from '../src/env/survivalPlanner';
 import { DIRECTIONS, type Action } from '../src/engine/types';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
+import { canonicalJson } from '../src/bench/manifest';
 import { buildManifest, codeProvenance, environmentInfo, sha256 } from './lib/provenance';
+import {
+  configDifferences, readTrainingState, resumeArgs, TRAINING_STATE_FILE, TRAINING_STATE_SCHEMA, trimCsvs, writeTrainingState,
+  type TrainingState,
+} from './lib/trainingState';
 
 // ---------- arg parsing ----------
-const args = new Map<string, string>();
+let args = new Map<string, string>();
 for (const raw of process.argv.slice(2)) {
   if (raw === '--') continue;
   if (raw === '--diagnostic-log') {
@@ -143,6 +158,20 @@ for (const raw of process.argv.slice(2)) {
   }
   args.set(raw.slice(0, eq).replace(/^-+/, ''), raw.slice(eq + 1));
 }
+// Everything below sees a resumed run's own flags, as if it were starting.
+const resumed = ((): TrainingState | null => {
+  const dir = args.get('resume');
+  if (dir === undefined) return null;
+  try {
+    const state = readTrainingState(join(resolve(dir), TRAINING_STATE_FILE));
+    args = resumeArgs(state.args, args);
+    args.set('outDir', dir);
+    return state;
+  } catch (error) {
+    console.error(`[abort] ${(error as Error).message}`);
+    process.exit(1);
+  }
+})();
 const arg = (k: string, def: string): string => args.get(k) ?? def;
 const num = (k: string, def: number): number => {
   const v = args.get(k);
@@ -175,8 +204,37 @@ const num = (k: string, def: number): number => {
 // for the empirical notes on why 'default' is the only win-converging preset.
 
 // ---------- arg parsing ----------
-const mazeId       = arg('maze', defaultParams.mazeId);
-const numGhosts    = num('ghosts', defaultParams.numGhosts);
+// Algorithm selection
+const algorithmName = arg('algorithm', DEFAULT_TRAINING_PRESET.algorithm);
+if (algorithmName !== 'tabular' && algorithmName !== 'linear') {
+  console.error(`[abort] algorithm=${algorithmName} unrecognized (use tabular or linear)`);
+  process.exit(1);
+}
+const algorithm = algorithmName as 'tabular' | 'linear';
+
+// A linear warm start takes its environment from the policy file. A flag may
+// repeat what the file says. Contradicting the ghost count or features aborts;
+// an explicit maze= is a deliberate transfer to another maze.
+const loadPath     = args.get('loadPolicy');
+// A resumed warm start uses its own saved policy: the original may be gone.
+const loadedFile: unknown = resumed ? resumed.policy : loadPath ? JSON.parse(readFileSync(loadPath, 'utf-8')) : null;
+const fileSchema = ((): LinearPolicySchema | null => {
+  if (!loadPath || algorithm !== 'linear') return null;
+  const result = readLinearPolicySchema(loadedFile);
+  if (result.ok) return result.schema;
+  console.error(`[abort] policy ${loadPath} is incompatible: ${result.reason}`);
+  process.exit(1);
+})();
+
+const mazeId       = arg('maze', fileSchema?.mazeId ?? defaultParams.mazeId);
+if (!MAZES.some((maze) => maze.id === mazeId)) {
+  console.error(`[abort] maze=${mazeId} is not a known maze`);
+  process.exit(1);
+}
+if (fileSchema && mazeId !== fileSchema.mazeId) {
+  console.error(`[warn] policy was trained on maze ${fileSchema.mazeId}; continuing on ${mazeId}`);
+}
+const numGhosts    = num('ghosts', fileSchema?.numGhosts ?? defaultParams.numGhosts);
 const pacRegionGrid = num('pacRegionGrid', defaultParams.pacRegionGrid);
 if (pacRegionGrid !== 1 && pacRegionGrid !== 3) {
   console.error(`[abort] pacRegionGrid=${pacRegionGrid} must be 1 or 3`);
@@ -228,13 +286,6 @@ if (preset.potentialShapingGamma < 0 || preset.potentialShapingGamma > 1) {
   process.exit(1);
 }
 
-// Algorithm selection
-const algorithmName = arg('algorithm', DEFAULT_TRAINING_PRESET.algorithm);
-if (algorithmName !== 'tabular' && algorithmName !== 'linear') {
-  console.error(`[abort] algorithm=${algorithmName} unrecognized (use tabular or linear)`);
-  process.exit(1);
-}
-const algorithm = algorithmName as 'tabular' | 'linear';
 const defaultActionSets: ActionSets = algorithm === 'linear'
   ? { train: DEFAULT_TRAINING_PRESET.trainActions, play: DEFAULT_TRAINING_PRESET.playActions } : NO_ACTION_FILTER;
 const legacyFlags = ['routeGuard', 'routePlanner', 'playPlanner'].filter(k => args.has(k));
@@ -263,18 +314,24 @@ const initialActionSets = requestedActionSets(defaultActionSets);
 if (algorithm !== 'linear' && (initialActionSets.train !== 'none' || initialActionSets.play !== 'none')) {
   throw new Error('action sets other than none require algorithm=linear');
 }
-const corridorFlag = arg('corridorExitFeature', '0');
+const corridorFlag = arg('corridorExitFeature', fileSchema?.corridorExitFeature ? '1' : '0');
 if (!['0', '1'].includes(corridorFlag) || (corridorFlag === '1' && algorithm !== 'linear')) {
   console.error('[abort] corridorExitFeature must be 0 or 1 and requires algorithm=linear when enabled');
   process.exit(1);
 }
 const corridorExitFeature = corridorFlag === '1';
-const escapeFlag = arg('escapeFeatures', '0');
+const escapeFlag = arg('escapeFeatures', fileSchema?.escapeFeatures ? '1' : '0');
 if (!['0', '1'].includes(escapeFlag) || (escapeFlag === '1' && algorithm !== 'linear')) {
   console.error('[abort] escapeFeatures must be 0 or 1 and requires algorithm=linear when enabled');
   process.exit(1);
 }
 const escapeFeatures = escapeFlag === '1';
+if (fileSchema && (numGhosts !== fileSchema.numGhosts || corridorExitFeature !== fileSchema.corridorExitFeature
+  || escapeFeatures !== fileSchema.escapeFeatures)) {
+  console.error(`[abort] flags contradict policy ${loadPath}: it needs ghosts=${fileSchema.numGhosts} `
+    + `corridorExitFeature=${Number(fileSchema.corridorExitFeature)} escapeFeatures=${Number(fileSchema.escapeFeatures)}`);
+  process.exit(1);
+}
 const hyperDefaults = algorithm === 'linear' ? LINEAR_HYPER_DEFAULTS : TABULAR_HYPER_DEFAULTS;
 console.log(`[setup] using ${algorithm} Q-learning`);
 
@@ -317,7 +374,6 @@ const endgameBucketThreshold = num(
 const epsilonMinDecay = num('epsMinDecay', 1);
 const epsilonMinFloor = num('epsMinFloor', epsilonMin);
 const seed         = num('seed', DEFAULT_TRAINING_PRESET.seed);
-const loadPath     = args.get('loadPolicy');
 const outDir       = resolve(arg('outDir', './bench-out'));
 const reportEvery  = num('reportEvery', 60);
 const evalEvery    = num('evalEvery', 2000);
@@ -371,7 +427,7 @@ const evalPanels = ((): number[] => {
   return panels;
 })();
 // Per-panel greedy win rates for the current eval pass; reused across passes.
-const panelWinRates: number[] = [];
+const panelWinRates: number[] = resumed?.panelWinRates ?? [];
 // Greedy-evaluation tie-break, defaulting per algorithm to the value each
 // agent was measured best with: 'pellet' for tabular (T4, +44% score),
 // 'random' for linear (2026-07-28 A/B, +6.1 points of eval win rate — see
@@ -414,12 +470,16 @@ const policyPath  = join(outDir, 'policy-latest.json');
 const summaryPath = join(outDir, 'summary.json');
 // Written only when the run finishes, so a crashed run leaves none behind.
 const manifestPath = join(outDir, 'manifest.json');
-rmSync(manifestPath, { force: true });
+const statePath = join(outDir, TRAINING_STATE_FILE);
 // Snapshot the code now: a checkout edited during a long run must not be credited with it.
 codeProvenance();
 // Extended schema: pelletsLeft + termReason help diagnose 0% win rate by showing
 // whether the agent gets close to finishing or dies/times-out far from the goal.
-writeFileSync(episodesCsv, 'episode,score,length,epsilon,qTableSize,stepsPerSec,pelletsLeft,termReason\n');
+if (!resumed) {
+  rmSync(manifestPath, { force: true });
+  rmSync(statePath, { force: true }); // never resume an earlier run found here
+}
+if (!resumed) writeFileSync(episodesCsv, 'episode,score,length,epsilon,qTableSize,stepsPerSec,pelletsLeft,termReason\n');
 // Eval schema adds stdScore + wins so we can see variance directly and spot
 // single wins immediately (instead of waiting for winRate to round above zero).
 // pelletsLeft p5/p25/p50/p75/p95 = quintile distribution across eval games —
@@ -428,7 +488,7 @@ writeFileSync(episodesCsv, 'episode,score,length,epsilon,qTableSize,stepsPerSec,
 // improved without the agent ever pushing the best game closer to a win).
 // `panel` stays in column 13 so positions 1-13 remain stable for existing
 // readers. Sentinel-rate diagnostics are appended after it.
-writeFileSync(
+if (!resumed) writeFileSync(
   evalsCsv,
   'episode,avgScore,stdScore,avgLength,winRate,wins,minPelletsLeft,pl_p5,pl_p25,pl_p50,pl_p75,pl_p95,panel,pelletSentinelRate,pelletSentinelB0,pelletSentinelB1,pelletSentinelB2,pelletSentinelB3,pelletSentinelB4,trainingSteps,captures,unavoidableCaptures\n',
 );
@@ -448,21 +508,25 @@ env.setParams({
   corridorExitFeature,
   escapeFeatures,
 });
-const rng = new SeededRng(seed);
-initializeTrainingEpisode(env, seed, rng, endgameCurriculum);
+const rng = new SeededRng(resumed?.rng ?? seed);
+if (resumed) env.restoreState(resumed.env);
+else initializeTrainingEpisode(env, seed, rng, endgameCurriculum);
 
 // Instantiate appropriate agent type
 type Agent = QLearningAgent | LinearQLearningAgent;
 let agent: Agent;
 
 if (algorithm === 'linear') {
-  agent = new LinearQLearningAgent({
+  const hyper = {
     alpha, gamma, epsilon, epsilonDecay, epsilonMin,
     endgameEpsilon, endgameBucketThreshold,
     lambda: 0, // L2 regularization off by default
     targetSyncSteps,
     nStep,
-  }, corridorExitFeature, initialActionSets, escapeFeatures);
+  };
+  agent = fileSchema
+    ? buildLinearAgent(loadedFile, { hyper, defaultActions: initialActionSets }).agent
+    : new LinearQLearningAgent(hyper, corridorExitFeature, initialActionSets, escapeFeatures);
 } else {
   agent = new QLearningAgent({
     alpha, gamma, epsilon, epsilonDecay, epsilonMin,
@@ -472,29 +536,17 @@ if (algorithm === 'linear') {
   });
 }
 
-if (loadPath) {
-  const data = JSON.parse(readFileSync(loadPath, 'utf-8')) as SerializedPolicy | SerializedLinearPolicy;
-
-  // Detect which algorithm the saved policy uses
-  if ('algorithm' in data) {
-    if (data.algorithm === 'linear-qlearning' && algorithm === 'tabular') {
-      console.error(`[abort] saved policy is linear-qlearning but algorithm=tabular requested`);
+if (loadPath && !resumed) {
+  const data = loadedFile as SerializedPolicy | SerializedLinearPolicy;
+  if (agent instanceof QLearningAgent) {
+    if (data.algorithm === 'linear-qlearning') {
+      console.error('[abort] saved policy is linear-qlearning but algorithm=tabular requested');
       process.exit(1);
     }
-    if (data.algorithm === 'qlearning' && algorithm === 'linear') {
-      console.error(`[abort] saved policy is tabular qlearning but algorithm=linear requested`);
+    if (!agent.load(data, numGhosts)) {
+      console.error(`[abort] policy ${loadPath} is incompatible with the selected algorithm/environment`);
       process.exit(1);
     }
-  }
-
-  // Narrow on the agent type so each load() gets its matching serialized shape
-  // (the union can't be passed positionally without this). Mirrors App.tsx.
-  const loaded = agent instanceof LinearQLearningAgent
-    ? agent.load(data as SerializedLinearPolicy, numGhosts)
-    : agent.load(data as SerializedPolicy, numGhosts);
-  if (!loaded) {
-    console.error(`[abort] policy ${loadPath} is incompatible with the selected algorithm/environment`);
-    process.exit(1);
   }
   if (agent instanceof LinearQLearningAgent && (legacyFlags.length || newFlags.length)) {
     const sets = requestedActionSets({ train: agent.trainActions, play: agent.playActions });
@@ -522,6 +574,12 @@ if (loadPath) {
   console.log(`[init] hyper reapplied from CLI: α=${alpha} γ=${gamma} ε=${epsilon} decay=${epsilonDecay} epsMin=${epsilonMin}`);
 }
 
+if (resumed) {
+  if (agent instanceof LinearQLearningAgent && resumed.agent.algorithm === 'linear') agent.restoreTrainingState(resumed.agent);
+  else if (agent instanceof QLearningAgent && resumed.agent.algorithm === 'tabular') agent.restoreTrainingState(resumed.agent);
+  else throw new Error(`training state is ${resumed.agent.algorithm} but the run is ${algorithm}`);
+}
+
 const routeGuard = guardedTraining(env, agent);
 const tdClip = num('tdClip', routeGuard ? DEFAULT_TRAINING_PRESET.guardedTdClip : 0);
 if (tdClip < 0 || (tdClip > 0 && algorithm !== 'linear')) throw new Error('tdClip must be nonnegative and requires linear');
@@ -537,16 +595,18 @@ const playPlannerName = actionSets.play === 'none' ? null : actionSets.play;
 console.log(`[init] trainActions=${actionSets.train} playActions=${actionSets.play} tdClip=${tdClip}`);
 const trainer = new TrainingController(env, agent);
 trainer.setSeed(seed);
+if (resumed) Object.assign(trainer.stats, resumed.stats);
 
 // ---------- training loop ----------
-const startedAt = Date.now();
-let lastReportAt = startedAt;
-let lastSnapshotAt = startedAt;
+// Elapsed time, like steps and episodes, counts from the start of the original run.
+const startedAt = Date.now() - (resumed?.counters.elapsedMs ?? 0);
+let lastReportAt = Date.now();
+let lastSnapshotAt = lastReportAt;
 let stepsSinceReport = 0;
-let totalSteps = 0;
-let episodes = 0;
+let totalSteps = resumed?.counters.totalSteps ?? 0;
+let episodes = resumed?.counters.episodes ?? 0;
 let episodeStartedAt = startedAt;
-let totalWins = 0;  // # training episodes that ended in a win (pelletsLeft=0)
+let totalWins = resumed?.counters.totalWins ?? 0;  // # training episodes that ended in a win (pelletsLeft=0)
 
 let lastPolicy: { sha256: string; featureSchema: number | null } | null = null;
 const writePolicy = (): void => {
@@ -573,12 +633,57 @@ const getAgentSize = (): number => {
 
 const runConfig = () => ({ algorithm, trainActions: actionSets.train, playActions: actionSets.play, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) });
 
+// The settings a resume must reproduce. The step limit may change; the rest decides
+// what is learned or measured, including defaults the flags left out.
+const { trainingStepLimit: _limit, ...fixedConfig } = runConfig();
+const resumeConfig = { ...fixedConfig, evalEvery, evalTieBreak, environment: environmentInfo(env.params).fingerprint };
+const resumes: TrainingState['resumed'] = resumed ? [...resumed.resumed,
+  { at: new Date().toISOString(), totalSteps: resumed.counters.totalSteps, previousCode: resumed.code }] : [];
+if (resumed) {
+  const changed = configDifferences(resumed.config, resumeConfig);
+  if (changed.length) {
+    console.error(`[abort] cannot resume ${outDir}: these settings now resolve differently: ${changed.join(', ')}`);
+    process.exit(1);
+  }
+  if (canonicalJson(resumed.code) !== canonicalJson(codeProvenance())) {
+    console.error('[warn] the working tree changed since this run was saved; the result matches an uninterrupted run only if training code did not change');
+  }
+  try {
+    trimCsvs([episodesCsv, evalsCsv].map(path => ({ path, bytes: resumed.csvBytes[basename(path)] })));
+  } catch (error) {
+    console.error(`[abort] cannot resume ${outDir}: ${(error as Error).message}`);
+    process.exit(1);
+  }
+  rmSync(manifestPath, { force: true });
+  console.log(`[init] resumed ${outDir} at step ${totalSteps}, episode ${episodes + 1}`);
+}
+
+const saveTrainingState = (): void => {
+  if (diagnosticLog) return; // its step log is not saved, so such a run cannot resume
+  writeTrainingState(statePath, {
+    schema: TRAINING_STATE_SCHEMA,
+    args: [...args].filter(([key]) => key !== 'outDir'),
+    config: resumeConfig,
+    code: codeProvenance(),
+    resumed: resumes,
+    agent: agent.saveTrainingState(),
+    policy: agent instanceof LinearQLearningAgent && loadPath ? agent.serialize(mazeId, numGhosts) : null,
+    env: env.saveState(),
+    rng: rng.position,
+    counters: { totalSteps, episodes, totalWins, lastEvalStep, elapsedMs: Date.now() - startedAt, episodeElapsedMs: Date.now() - episodeStartedAt },
+    stats: trainer.stats,
+    panelWinRates,
+    csvBytes: Object.fromEntries([episodesCsv, evalsCsv].map(path => [basename(path), statSync(path).size])),
+  });
+};
+
 const writeManifest = (reason: string): void => {
   if (!lastPolicy) return;
   writeFileSync(manifestPath, JSON.stringify(buildManifest({
     kind: 'train', environment: environmentInfo(env.params), featureSchema: lastPolicy.featureSchema,
     config: runConfig(), seed, games: null,
     checkpoint: { path: policyPath, sha256: lastPolicy.sha256 }, status: { reason, totalSteps },
+    ...(resumes.length ? { resumed: resumes } : {}),
   }), null, 2) + '\n');
 };
 
@@ -756,8 +861,8 @@ const stepOnce = (): boolean => {
     if (termReason === 'won') totalWins += 1;
     trainer.stats.episodeScores.push(score);
     trainer.stats.episodeLengths.push(length);
-    trainer.stats.epsilons.push(agent.hyper.epsilon);
     agent.endEpisode();
+    trainer.stats.epsilons.push(agent.hyper.epsilon);
     episodes += 1;
     // Per-episode steps-per-second: length / wall-clock elapsed since this
     // episode started. The prior column divided `stepsSinceReport` by
@@ -926,7 +1031,7 @@ const runEvalPass = (): void => {
   }
 };
 
-let lastEvalStep = -1;
+let lastEvalStep = resumed?.counters.lastEvalStep ?? -1;
 const evaluateCheckpoint = (): void => {
   runEvalPass();
   lastEvalStep = totalSteps;
@@ -937,7 +1042,11 @@ const finishRun = (reason: 'completed' | 'SIGINT' | 'SIGTERM'): void => {
   finished = true;
   report(true);
   writePolicy();
-  if (evalEvery > 0 && lastEvalStep !== totalSteps) evaluateCheckpoint();
+  saveTrainingState(); // before the evaluation, in case it is killed
+  if (evalEvery > 0 && lastEvalStep !== totalSteps) {
+    evaluateCheckpoint();
+    saveTrainingState(); // again, so a resume keeps the evaluation's rows
+  }
   writeSummary(reason);
   writeManifest(reason);
   if (reason !== 'completed') process.exitCode = 0;
@@ -953,7 +1062,7 @@ report(true);
 
 // N13: reset episodeStartedAt right before the main loop so the very first
 // episode's sps column doesn't include process-boot + JIT warm-up time.
-episodeStartedAt = Date.now();
+episodeStartedAt = Date.now() - (resumed?.counters.episodeElapsedMs ?? 0);
 
 const shouldTrain = (): boolean => !finished && episodes < maxEpisodes && totalSteps < trainingStepLimit
   && (Date.now() - startedAt) < maxDurationMs;
@@ -971,6 +1080,7 @@ while (shouldTrain()) {
   if (snapshotEvery > 0 && (Date.now() - lastSnapshotAt) / 1000 >= snapshotEvery) {
     lastSnapshotAt = Date.now();
     writePolicy();
+    saveTrainingState();
     const agentInfo = algorithm === 'linear' ? `(weights)` : `(${getAgentSize()} states)`;
     console.log(`[snapshot ep=${episodes}] wrote ${policyPath} ${agentInfo}`);
   }
