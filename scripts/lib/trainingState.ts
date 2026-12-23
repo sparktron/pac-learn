@@ -14,6 +14,7 @@ import { canonicalJson, type RunManifest } from '../../src/bench/manifest';
 import type { EnvironmentState } from '../../src/env/environment';
 import type { LinearTrainingState, SerializedLinearPolicy } from '../../src/rl/linearQlearning';
 import type { TabularTrainingState } from '../../src/rl/qlearning';
+import type { Decision } from '../../src/rl/trainingController';
 
 export const TRAINING_STATE_SCHEMA = 'pac-learn/training-state@1';
 export const TRAINING_STATE_FILE = 'training-state.bin';
@@ -34,6 +35,9 @@ export interface TrainingState {
   /** Linear only: rebuilds the agent of a warm-started run without its original file. */
   policy: SerializedLinearPolicy | null;
   env: EnvironmentState;
+  /** What the last step computed for the next one; null at an episode start.
+   *  Missing from older files: the resume then computes it from the board. */
+  decision?: Decision | null;
   rng: number;
   counters: { totalSteps: number; episodes: number; totalWins: number; lastEvalStep: number; elapsedMs: number; episodeElapsedMs: number };
   stats: { episodeScores: number[]; episodeLengths: number[]; epsilons: number[] };

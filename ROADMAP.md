@@ -18,8 +18,10 @@ This order supersedes the December 15 next steps. Retain the assisted default.
      setups (`src/benchParity.test.tsx`, runs in CI).
      A stopped bench run can be continued exactly with `resume=<outDir>`;
      `loadPolicy=` and the GUI are documented as warm starts.
-   - **Next:** observation reuse with its own benchmark. The arm comparisons
-     follow.
+     Training steps reuse the observation and moves already computed by the
+     previous step: 32% less CPU for linear and 18% for tabular, with identical
+     results.
+   - **Next:** the arm comparisons.
 3. Learn 4/8/16-step risk and progress on learner decisions, including risks
    taken in successful games. Score paired gains and lost clears.
 4. Only if justified, distill into a model without escape-search inputs.

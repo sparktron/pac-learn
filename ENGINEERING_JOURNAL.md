@@ -4575,3 +4575,79 @@ a new one from old weights. No training default changed.
 
 **Lesson.** A policy file is not a checkpoint. Prove a resume by comparing it with
 a run that never stopped, not by checking that it loads.
+
+## 2026-12-23 — Reusing the next observation in training (phase 2A, last part)
+
+**Context.** Each step computes the observation and allowed moves of the state it
+reaches, for the learning update. Both training loops then computed them again to
+choose the next action. Evaluation also repeated the observation. The review
+asked for the cost to be measured before adding workers.
+
+**Hypothesis.** The repeat is a sizeable share of training time, and reusing the
+first result changes nothing else. Any difference in the policy, episodes or
+evaluations would disprove the second part.
+
+**Baseline profile.** In one 150,000-step run each, the repeated observation took
+26% of step time for linear and 19% for tabular. Computing the allowed moves
+twice took another 24% and 8% in total, about half of which is the repeat.
+
+**Change.** `trainingController.ts` and `overnight-bench.ts` pass the last step's
+observation and allowed moves to the next step.
+
+- The GUI trainer keeps them only within one frame's batch. It drops them at an
+  episode end, after a render callback and between frames, so manual play, resets,
+  settings changes and loaded policies always get a fresh look.
+- The bench keeps them until the episode ends. Nothing else in it moves the
+  training board, and evaluations use their own.
+- `training-state.bin` now holds the carried decision, so `resume=` stays exact.
+  Files saved earlier still work; the resume computes it from the board.
+- Both evaluators use the observation returned by the step.
+- `planner-eval.ts` is unchanged. Its recorded decision latency includes the
+  observation, so reuse would break comparison with saved runs.
+
+**Result.** CPU time per process less 0.99 s startup, five alternating rounds,
+median of the paired changes against the old code:
+
+| Run | Old CPU | Observation only | Observation and moves |
+|---|---|---|---|
+| Linear, 100,000 steps | 5.98 s | -21% | -32% (-30 to -33) |
+| Tabular, 150,000 steps | 5.07 s | -15% | -18% (-16 to -22) |
+| Linear evaluation, 12 games | 6.74 s | -2% | -3% (-5 to +3) |
+
+An earlier six-round comparison by elapsed time, 250,000 and 300,000 steps, gave
+-39% for linear and -23% for tabular, but its rounds varied more.
+
+**Validation.**
+
+- Old and new code gave the same policy, episodes and evaluations in every run
+  above, and in five 30,000-step setups: defaults, no filter, endgame filter,
+  4-step returns, and tabular with curriculum and 3-step returns.
+- New tests compare each decision with a fresh look at the board across batches,
+  a manual move, a reset, a settings change, a render callback and frames.
+- Five faults planted one at a time in scratch copies, such as keeping the
+  decision between frames or after a callback, were all caught.
+
+**Failures and surprises.**
+
+- Evaluation gains nothing measurable. Its time goes to the route search, not
+  the observation.
+- Other jobs loaded the machine (load average about 30 on 20 cores), and elapsed
+  times for the same run varied by up to 1.8 times. CPU time was much steadier.
+- The first version of the frame test failed because Node has no
+  `requestAnimationFrame`, so it "caught" every fault. Those results were
+  discarded and the faults rerun after the test passed on correct code.
+- The first version broke exact resume in one detail: each stop repeated a
+  decision, so the saved count of route decisions ended 1 too high per stop.
+  Weights and games were unaffected. `src/benchResume.test.ts` caught it.
+- A sixth setup used a flag the bench ignored and simply repeated the defaults.
+  It is not counted.
+
+**Limitations.** Percentages come from one loaded machine. The GUI trainer has the
+same change but its speed was not measured.
+
+**Decision.** Keep the reuse of both. No training default changed. Phase 2A is
+complete; the arm comparisons are next. Faster evaluation would need a cheaper
+route search.
+
+**Lesson.** On a shared machine, compare CPU time in alternating pairs. Check that
+a new test passes on correct code before trusting the faults it catches.
