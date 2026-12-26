@@ -4758,3 +4758,57 @@ voting. Untested: depth alone with E's filter and clip.
 **Lesson.** A filter used in training hides what the policy failed to learn. Always
 score a policy without it. Recheck the reference arm against its archive before
 quoting gains over it.
+
+## 2026-12-25 — Escape depth alone with the endgame training filter (arm G)
+
+**Context.** Phase 2B left one combination untested: arm C's single input (escape
+depth) with arm E's training filter (endgame) and clip (100). E was the candidate
+and C the cheaper option.
+
+**Hypotheses,** stated before the results. Without a play filter, G clears more
+boards than C, and is within 0.5 points of E. If the second holds, G replaces E.
+
+**Setup.** `scripts/arms-2b.sh full` with a new arm G. Steps, seeds, exploration,
+games and play filters are those of the 2026-12-24 entry. G was trained straight to
+250,000 steps, with no 50,000-step screen.
+
+**Validation.** All five runs passed `check-run.ts`, and every evaluated checkpoint
+matches its training run. The existing 30 runs were checked again and accepted. The
+paired reports are `bench-out/arms-2b/reports/250k-*-{B,C,E}G.md`. Only the arm
+script changed, so the test suite was not rerun.
+
+**Result,** clears / captures / timeouts of 5,000, and G's paired difference in
+clear rate, in points with a 95% interval:
+
+| Play filter | G | Against E | Against C | Against B |
+|---|---|---|---|---|
+| None | 4,941 / 26 / 33 | -0.06 (-0.72 to 0.64) | +5.3 (4.4 to 6.2) | +26.3 (25.2 to 27.5) |
+| Verified endgame | 4,990 / 1 / 9 | +0.40 (-0.02 to 0.86) | +0.16 (-0.10 to 0.40) | +0.54 (0.18 to 0.88) |
+| Escape | 4,921 / 26 / 53 | -0.46 (-1.20 to 0.26) | +0.58 (-0.14 to 1.28) | +9.8 (8.7 to 10.9) |
+
+- Without a filter G's worst seed clears 98.4%, against 98.5% for E and 90.5% for C.
+- G has fewer captures than E (26 against 42) and more timeouts (33 against 14).
+- G trains with about 30% less CPU than E and 25% more than C.
+
+**Failures and surprises.**
+
+- E plays exactly as if the escape filter were on. G does not: 318 to 636 of each
+  policy's 1,000 games differ, and it clears slightly more without that filter
+  (4,941) than with it (4,921).
+- Like E and F, G learned almost no weight for nearby ghosts. The depth input
+  carries the danger signal.
+- The first cost measurement ran beside the evaluations and was two to three times
+  too slow. It was discarded and repeated.
+
+**Limitations.** The first hypothesis holds. The second holds for the estimate only:
+the interval does not rule out a loss of up to 0.7 points. The panel is the same
+opened one. The machine was still busy during the cost measurement. G's browser
+latency was not measured; it computes the same inputs as C.
+
+**Decision.** G replaces E as the research candidate, by the rule set beforehand. E
+stays as the comparison. Defaults are unchanged: with the production filter G gains
+0.54 points over B, below the required 2.
+
+**Lesson.** Once training used the filter and clip, the other four escape inputs
+added cost and no measurable clears. Retest which inputs matter after changing the
+training recipe.

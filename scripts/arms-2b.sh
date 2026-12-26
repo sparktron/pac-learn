@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Phase 2B arms (ML_REVIEW_2026-12-17.md): matched linear training that differs
 # only in escape inputs, training action filter and TD-error clip.
+# G was added after the review, to give C's input E's filter and clip.
 #   scripts/arms-2b.sh screen OUT_DIR [SEEDS...]   50k steps, 200 games (default seeds 31 43 89)
 #   scripts/arms-2b.sh full   OUT_DIR [SEEDS...]   250k steps, 1,000 games (default 31 43 59 71 89)
 # Every checkpoint plays the panel at EVAL_BASE (default 153000000) with each
@@ -36,6 +37,7 @@ arm() {
     D) echo "1 none 100" ;;
     E) echo "1 endgame 100" ;;
     F) echo "0 endgame 100" ;;
+    G) echo "depth endgame 100" ;;
   esac
 }
 check() { # RUN_DIR STEPS ARM SEED
@@ -80,7 +82,7 @@ export -f vnode arm check train evaluate job
 run_all() { xargs -r -L 1 -P "${JOBS:-6}" bash -c 'job "$@"' _; }
 
 mkdir -p "$out/logs" "$out/run"
-for s in $seeds; do for a in A B C D E F; do echo "train $a $s"; done; done | run_all
+for s in $seeds; do for a in A B C D E F G; do echo "train $a $s"; done; done | run_all
 echo "[arms-2b] trained to $steps steps"
-for p in $planners; do for s in $seeds; do for a in A B C D E F; do echo "evaluate $p $a $s"; done; done; done | run_all
+for p in $planners; do for s in $seeds; do for a in A B C D E F G; do echo "evaluate $p $a $s"; done; done; done | run_all
 echo "[arms-2b] evaluated"
