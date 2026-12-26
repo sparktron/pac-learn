@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import shipped from '../../policies/linear-endgame-seed31.json';
 import routePolicy from '../../policies/linear-route-seed7.json';
 import { PacmanEnvironment } from '../env/environment';
+import type { EscapeFeatures } from '../env/escapeRoutes';
 import { MAZES } from '../mazes/mazes';
 import { LINEAR_HYPER_DEFAULTS } from './hyperDefaults';
 import { LinearQLearningAgent } from './linearQlearning';
@@ -11,7 +12,7 @@ import { buildLinearAgent, preparePolicyEnv, readLinearPolicySchema, requirePoli
 const otherMaze = MAZES.find((maze) => maze.id !== 'pacman-classic')!.id;
 
 /** A policy file as it looks after JSON, with distinct nonzero weights. */
-function policyFile(corridor: boolean, escape: boolean, mazeId = 'pacman-classic', numGhosts = 2) {
+function policyFile(corridor: boolean, escape: EscapeFeatures, mazeId = 'pacman-classic', numGhosts = 2) {
   const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, corridor, { train: 'none', play: 'escape' }, escape);
   const data = JSON.parse(JSON.stringify(agent.serialize(mazeId, numGhosts)));
   data.weights = [data.weights[0].map((_: number, i: number) => (i + 1) / 8)];
@@ -19,11 +20,12 @@ function policyFile(corridor: boolean, escape: boolean, mazeId = 'pacman-classic
 }
 
 describe('readLinearPolicySchema', () => {
-  test.each([
+  test.each<[number, boolean, EscapeFeatures, number]>([
     [6, false, false, 9],
     [7, true, false, 10],
     [8, false, true, 14],
     [9, true, true, 15],
+    [10, false, 'depth', 10],
   ])('schema %i round-trips through a built agent', (version, corridorExitFeature, escapeFeatures, featureCount) => {
     const data = policyFile(corridorExitFeature, escapeFeatures, otherMaze, 3);
     const { agent, schema, envParams } = buildLinearAgent(data);
@@ -43,9 +45,10 @@ describe('readLinearPolicySchema', () => {
     ['a tabular file', { algorithm: 'qlearning' }, /algorithm/],
     ['no version', { version: undefined }, /version is missing/],
     ['an old version', { version: 5 }, /version 5 is not supported/],
-    ['a future version', { version: 10 }, /version 10 is not supported/],
+    ['a future version', { version: 11 }, /version 11 is not supported/],
     ['an escape flag against its version', { escapeFeatures: false }, /contradicts/],
     ['a non-boolean escape flag', { escapeFeatures: 1 }, /not a boolean/],
+    ['depth-only weights under the five-feature version', { escapeFeatures: 'depth' }, /contradicts/],
     ['no maze', { mazeId: undefined }, /mazeId is missing/],
     ['an unknown maze', { mazeId: 'nowhere' }, /"nowhere" is not a known maze/],
     ['a fractional ghost count', { numGhostsEncoded: 1.5 }, /numGhostsEncoded/],

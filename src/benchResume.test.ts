@@ -27,13 +27,13 @@ const lines = (dir: string, file: string): string[][] =>
 /** Everything a run leaves behind, apart from times and speeds. Stopping also
  *  evaluates, so rows at the stops (`extraEvals`) are left out. */
 const outcome = (dir: string, extraEvals: number[] = []) => {
-  const { agent, env, decision, rng, counters, stats, csvBytes: _bytes } = readTrainingState(join(dir, 'training-state.bin'));
+  const { agent, env, decision, rng, episodeRng, exploration, counters, stats, csvBytes: _bytes } = readTrainingState(join(dir, 'training-state.bin'));
   const { elapsedMs: _elapsed, episodeElapsedMs: _episode, ...counts } = counters;
   const { timestamp: _time, ...policy } = JSON.parse(readFileSync(join(dir, 'policy-latest.json'), 'utf8'));
   const [header, ...evals] = lines(dir, 'evals.csv');
   const steps = header.indexOf('trainingSteps');
   return {
-    agent, env, decision, rng, counts, stats, policy,
+    agent, env, decision, rng, episodeRng, exploration, counts, stats, policy,
     episodes: lines(dir, 'episodes.csv').map(row => row.filter((_, i) => i !== 5)), // stepsPerSec
     evals: evals.filter(row => !extraEvals.includes(Number(row[steps]))),
   };
@@ -49,6 +49,8 @@ describe('bench resume', () => {
       flags: ['algorithm=tabular', 'nStep=3', 'endgameCurriculum=0.5', 'eps=0.21', 'epsDecay=0.99', 'epsMinDecay=0.99', 'epsMinFloor=0.05', 'seed=31'] },
     { name: 'a warm-started 14-feature policy with 4-step returns', stops: [1_501], total: 3_200, warm: true,
       flags: ['nStep=4', 'trainActions=none', 'playActions=escape', 'seed=43'] },
+    { name: 'depth input, step-based exploration and split streams', stops: [1_501, 3_207], total: 4_600,
+      flags: ['escapeFeatures=depth', 'trainActions=none', 'playActions=none', 'epsSteps=5000', 'epsEnd=0.07', 'splitStreams=1', 'seed=31'] },
   ])('matches an uninterrupted run: $name', async ({ name, flags, stops, total, warm }) => {
     const base = join(root, name.replace(/\W+/g, '-'));
     const start = `${base}-start.json`;

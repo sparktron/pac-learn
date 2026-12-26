@@ -15,7 +15,10 @@
  * Runs whose merged.json carries a manifest (src/bench/manifest.ts) are also
  * checked. Within an arm, every training seed must share code, runtime,
  * environment, feature schema, settings and games. Across arms, the
- * environment must match. When TRAIN_DIR holds manifest.json, the evaluated
+ * environment must match, except for the policy inputs it computes (the
+ * fingerprint covers them): arms with different feature schemas are accepted
+ * only if every fingerprint is today's default environment plus exactly the
+ * inputs its schema names, and the report says so. When TRAIN_DIR holds manifest.json, the evaluated
  * checkpoint must be the one training wrote. Older runs have no manifest and
  * are listed as unknown in the provenance table; an archived evaluation is
  * accepted next to an adopted training run (scripts/adopt-run.ts) only if it
@@ -25,7 +28,9 @@ import { join } from 'node:path';
 import { SeededRng } from '../src/engine/prng';
 import { assertClean, checkGameRows, checkSameGames, checkTrainingSeeds } from '../src/bench/integrity';
 import { checkManifest, checkManifestsAgree, type RunManifest } from '../src/bench/manifest';
-import { sha256 } from './lib/provenance';
+import { PacmanEnvironment } from '../src/env/environment';
+import { SCHEMA_FEATURES } from '../src/rl/policySchema';
+import { environmentInfo, sha256 } from './lib/provenance';
 
 type Row = { seed: number; outcome: string; steps: number; left: number };
 const [outPath, seedList, ...specs] = process.argv.slice(2);
@@ -85,8 +90,14 @@ for (const { label, runs } of arms) {
   problems.push(...checkManifestsAgree(known.map(r => r.manifest!), known.map(r => `${label} seed ${r.seed}`), ['checkpoint']));
 }
 const allKnown = arms.flatMap(a => a.runs.filter(r => r.manifest).map(r => ({ m: r.manifest!, label: `${a.label} seed ${r.seed}` })));
+// Arms may differ in the inputs the environment computes for the policy, and in nothing else about it.
+const defaults = new PacmanEnvironment().params;
+const onlyInputsDiffer = new Set(allKnown.map(k => k.m.featureSchema)).size > 1 && allKnown.every(({ m }) => {
+  const inputs = m.featureSchema === null ? undefined : SCHEMA_FEATURES[m.featureSchema];
+  return inputs !== undefined && environmentInfo({ ...defaults, ...inputs }).fingerprint === m.environment.fingerprint;
+});
 problems.push(...checkManifestsAgree(allKnown.map(k => k.m), allKnown.map(k => k.label),
-  ['kind', 'code', 'runtime', 'featureSchema', 'config', 'seed', 'games', 'checkpoint', 'status']));
+  [...(onlyInputsDiffer ? ['environment' as const] : []), 'kind', 'code', 'runtime', 'featureSchema', 'config', 'seed', 'games', 'checkpoint', 'status']));
 assertClean(problems, 'paired-arms-report: runs differ in ways the arms do not declare');
 
 const fmt = (x: number, d = 3) => Number.isFinite(x) ? x.toFixed(d) : '—';
@@ -151,6 +162,7 @@ for (const { label, runs } of arms) {
   lines.push(`| ${label} | ${m.code.revision.slice(0, 12)} | ${m.code.dirty ? (m.code.diffSha256 ?? '?').slice(0, 12) : 'clean'} | ${m.runtime.node}`
     + ` | ${m.environment.mazeId} ${m.environment.fingerprint.slice(0, 12)} | ${m.featureSchema ?? '—'} | ${verified}/${runs.length} |`);
 }
+if (onlyInputsDiffer) lines.push('', 'Environments differ only in the policy inputs each feature schema names; mazes, rules and rewards are the same (rebuilt and compared by fingerprint).');
 const text = lines.join('\n') + '\n';
 writeFileSync(outPath, text);
 console.log(text);

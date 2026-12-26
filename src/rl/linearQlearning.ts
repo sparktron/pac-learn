@@ -43,7 +43,7 @@
  */
 
 import { isRoutePlanner, type RoutePlanner } from '../env/survivalPlanner';
-import { ESCAPE_FEATURES_PER_ACTION } from '../env/escapeRoutes';
+import { escapeFeatureWidth, type EscapeFeatures } from '../env/escapeRoutes';
 import { type Observation, PELLET_SEARCH_RADIUS } from '../env/observation';
 import { type Action, ACTIONS, DIRECTIONS, DIR_VEC, reverseAction } from '../engine/types';
 import type { GreedyTieBreak } from './qlearning';
@@ -88,8 +88,9 @@ export interface SerializedLinearPolicy {
    *  planner. Absent: play uses `routePlanner`. */
   playPlanner?: RoutePlanner;
   /** True when the weights include the §1 escape-route features; the
-   *  environment must then set `escapeFeatures`. Absent: false. */
-  escapeFeatures?: boolean;
+   *  environment must then set `escapeFeatures`. 'depth': only the first
+   *  (schema 10). Absent: false. */
+  escapeFeatures?: EscapeFeatures;
   mazeId: string;
   timestamp: string;
   numGhostsEncoded: number;
@@ -139,6 +140,8 @@ const CORRIDOR_FEATURE_SCHEMA_VERSION = 7;
 // The default schema stays 6, so existing policies load unchanged.
 const ESCAPE_FEATURE_SCHEMA_VERSION = 8;
 const CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION = 9;
+// Escape depth alone (phase 2B arm C); not combined with the corridor feature.
+const ESCAPE_DEPTH_FEATURE_SCHEMA_VERSION = 10;
 const CORRIDOR_MARGIN_SCALE = 12;
 
 // D5.8: normalization constants. Linear FA + bootstrapping + off-policy is the
@@ -162,7 +165,7 @@ const EDIBLE_CHASE_RADIUS = 8;
  * offsets equal the current ones in that case.
  */
 export function extractFeatures(obs: Observation, action: Action, corridorExitFeature = false,
-  escapeFeatures = false): Float32Array {
+  escapeFeatures: EscapeFeatures = false): Float32Array {
   const features = new Float32Array(featureCount(corridorExitFeature, escapeFeatures));
   // 0: Bias term
   features[0] = 1.0;
@@ -226,15 +229,16 @@ export function extractFeatures(obs: Observation, action: Action, corridorExitFe
     // and ghost-aware pellet distance for this move; zero when absent.
     const base = NUM_FEATURES + Number(corridorExitFeature);
     const values = obs.escapeActionFeatures;
-    for (let k = 0; k < ESCAPE_FEATURES_PER_ACTION; k++) {
-      features[base + k] = values?.[action * ESCAPE_FEATURES_PER_ACTION + k] ?? 0;
+    const width = escapeFeatureWidth(escapeFeatures);
+    for (let k = 0; k < width; k++) {
+      features[base + k] = values?.[action * width + k] ?? 0;
     }
   }
   return features;
 }
 
-export function featureCount(corridorExitFeature = false, escapeFeatures = false): number {
-  return NUM_FEATURES + Number(corridorExitFeature) + (escapeFeatures ? ESCAPE_FEATURES_PER_ACTION : 0);
+export function featureCount(corridorExitFeature = false, escapeFeatures: EscapeFeatures = false): number {
+  return NUM_FEATURES + Number(corridorExitFeature) + escapeFeatureWidth(escapeFeatures);
 }
 
 /** Everything a linear agent needs to continue training exactly. A policy file
@@ -289,7 +293,8 @@ export class LinearQLearningAgent {
   playActions: ActionSet;
 
   constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false,
-    private readonly defaultActions: ActionSets = NO_ACTION_FILTER, readonly escapeFeatures = false) {
+    private readonly defaultActions: ActionSets = NO_ACTION_FILTER, readonly escapeFeatures: EscapeFeatures = false) {
+    if (corridorExitFeature && escapeFeatures === 'depth') throw new Error('escapeFeatures=depth has no schema with corridorExitFeature');
     this.trainActions = defaultActions.train;
     this.playActions = defaultActions.play;
     this.w = new Float32Array(featureCount(corridorExitFeature, escapeFeatures));
@@ -493,6 +498,7 @@ export class LinearQLearningAgent {
   }
 
   private get featureSchemaVersion(): number {
+    if (this.escapeFeatures === 'depth') return ESCAPE_DEPTH_FEATURE_SCHEMA_VERSION;
     if (this.escapeFeatures) return this.corridorExitFeature ? CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION : ESCAPE_FEATURE_SCHEMA_VERSION;
     return this.corridorExitFeature ? CORRIDOR_FEATURE_SCHEMA_VERSION : FEATURE_SCHEMA_VERSION;
   }
@@ -502,7 +508,7 @@ export class LinearQLearningAgent {
       algorithm: 'linear-qlearning',
       trainActions: this.trainActions,
       playActions: this.playActions,
-      ...(this.escapeFeatures ? { escapeFeatures: true } : {}),
+      ...(this.escapeFeatures ? { escapeFeatures: this.escapeFeatures } : {}),
       mazeId,
       timestamp: new Date().toISOString(),
       numGhostsEncoded: this.trainedNumGhosts ?? numGhostsEncoded,

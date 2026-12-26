@@ -21,8 +21,9 @@
  *   routeGuard=0 means none for both purposes):
  *   routeGuard=<0|1> routePlanner=<planner> playPlanner=<same|planner>
  *   corridorExitFeature=<0|1> experimental tenth linear feature (default: 0)
- *   escapeFeatures=<0|1>   five per-action escape-route linear features
- *                          (ML_INDEPENDENCE_PLAN §1; default: 0)
+ *   escapeFeatures=<0|1|depth>  five per-action escape-route linear features
+ *                          (ML_INDEPENDENCE_PLAN §1; default: 0);
+ *                          depth = only the first of them (escape depth)
  *
  * Q-learning options:
  *   alpha=<f>              learning rate (default: 0.1 tabular, 0.02 linear)
@@ -31,6 +32,15 @@
  *   epsDecay=<f>           per-episode epsilon decay (default: 0.999997
  *                          tabular, 0.9995 linear)
  *   epsMin=<f>             epsilon floor (default: 0.20 tabular, 0.05 linear)
+ *   epsSteps=<n>           replace the per-episode decay with a schedule in
+ *                          environment steps: ε falls exponentially from eps
+ *                          to epsEnd at step n, continues, and stops at
+ *                          epsMin. Runs whose episodes differ in length then
+ *                          explore equally (default: 0 = off).
+ *   epsEnd=<f>             ε at step epsSteps (required with epsSteps)
+ *   splitStreams=<0|1>     draw episode seeds from their own random stream, so
+ *                          runs with one seed play the same boards whatever
+ *                          their exploration draws (default: 0 = one stream)
  *   endgameEps=<f>         state-conditional ε floor when in endgame pellet
  *                          buckets (default: 0.25 tabular, 0 linear)
  *   endgameBucket=<n>      bucket threshold (≤ this triggers endgameEps).
@@ -132,6 +142,7 @@ import { buildLinearAgent, readLinearPolicySchema, type LinearPolicySchema } fro
 import { MAZES } from '../src/mazes/mazes';
 import { SeededRng } from '../src/engine/prng';
 import { isRoutePlanner } from '../src/env/survivalPlanner';
+import type { EscapeFeatures } from '../src/env/escapeRoutes';
 import { DIRECTIONS, type Action } from '../src/engine/types';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
 import { canonicalJson } from '../src/bench/manifest';
@@ -139,6 +150,7 @@ import { buildManifest, codeProvenance, environmentInfo, sha256 } from './lib/pr
 import {
   configDifferences, readTrainingState, resumeArgs, TRAINING_STATE_FILE, TRAINING_STATE_SCHEMA, trimCsvs, writeTrainingState,
   type TrainingState,
+  type ExplorationCounts,
 } from './lib/trainingState';
 
 // ---------- arg parsing ----------
@@ -320,16 +332,17 @@ if (!['0', '1'].includes(corridorFlag) || (corridorFlag === '1' && algorithm !==
   process.exit(1);
 }
 const corridorExitFeature = corridorFlag === '1';
-const escapeFlag = arg('escapeFeatures', fileSchema?.escapeFeatures ? '1' : '0');
-if (!['0', '1'].includes(escapeFlag) || (escapeFlag === '1' && algorithm !== 'linear')) {
-  console.error('[abort] escapeFeatures must be 0 or 1 and requires algorithm=linear when enabled');
+const escapeFlagOf = (features: EscapeFeatures): string => (features === 'depth' ? 'depth' : features ? '1' : '0');
+const escapeFlag = arg('escapeFeatures', escapeFlagOf(fileSchema?.escapeFeatures ?? false));
+if (!['0', '1', 'depth'].includes(escapeFlag) || (escapeFlag !== '0' && algorithm !== 'linear')) {
+  console.error('[abort] escapeFeatures must be 0, 1 or depth and requires algorithm=linear when enabled');
   process.exit(1);
 }
-const escapeFeatures = escapeFlag === '1';
+const escapeFeatures: EscapeFeatures = escapeFlag === 'depth' ? 'depth' : escapeFlag === '1';
 if (fileSchema && (numGhosts !== fileSchema.numGhosts || corridorExitFeature !== fileSchema.corridorExitFeature
   || escapeFeatures !== fileSchema.escapeFeatures)) {
   console.error(`[abort] flags contradict policy ${loadPath}: it needs ghosts=${fileSchema.numGhosts} `
-    + `corridorExitFeature=${Number(fileSchema.corridorExitFeature)} escapeFeatures=${Number(fileSchema.escapeFeatures)}`);
+    + `corridorExitFeature=${Number(fileSchema.corridorExitFeature)} escapeFeatures=${escapeFlagOf(fileSchema.escapeFeatures)}`);
   process.exit(1);
 }
 const hyperDefaults = algorithm === 'linear' ? LINEAR_HYPER_DEFAULTS : TABULAR_HYPER_DEFAULTS;
@@ -351,7 +364,13 @@ const epsilon      = num('eps', hyperDefaults.epsilon);
 // ~120k episodes — the Q-table only had 54k states at that point (vs 253k at
 // end of run), so the agent locked into a near-greedy policy on an undertrained
 // table and plateaued for the remaining 880k episodes.
-const epsilonDecay = num('epsDecay', hyperDefaults.epsilonDecay);
+const epsSteps     = num('epsSteps', 0);
+const epsEnd       = num('epsEnd', 0);
+if (epsSteps > 0 ? !Number.isInteger(epsSteps) || !(epsEnd > 0 && epsEnd <= epsilon) || args.has('epsDecay') || args.has('epsMinDecay') : epsSteps < 0 || args.has('epsEnd')) {
+  console.error('[abort] epsSteps must be a positive integer with 0 < epsEnd <= eps, and replaces epsDecay and epsMinDecay');
+  process.exit(1);
+}
+const epsilonDecay = epsSteps > 0 ? 1 : num('epsDecay', hyperDefaults.epsilonDecay);
 // 0.20 floor keeps enough exploration to discover new states throughout a run.
 // Prior 0.15 was too low — Q-table was still growing at 1M episodes with
 // near-zero exploration, meaning the agent spent most of the run re-exploiting
@@ -375,6 +394,12 @@ const epsilonMinDecay = num('epsMinDecay', 1);
 const epsilonMinFloor = num('epsMinFloor', epsilonMin);
 const seed         = num('seed', DEFAULT_TRAINING_PRESET.seed);
 const outDir       = resolve(arg('outDir', './bench-out'));
+const splitFlag    = arg('splitStreams', '0');
+if (!['0', '1'].includes(splitFlag)) {
+  console.error('[abort] splitStreams must be 0 or 1');
+  process.exit(1);
+}
+const splitStreams = splitFlag === '1';
 const reportEvery  = num('reportEvery', 60);
 const evalEvery    = num('evalEvery', 2000);
 // 200 (was 30) — with per-eval stdScore typically 500-900, evalEpisodes=30 gave
@@ -509,8 +534,10 @@ env.setParams({
   escapeFeatures,
 });
 const rng = new SeededRng(resumed?.rng ?? seed);
+// Boards come from this stream; exploration and training ties always from `rng`.
+const episodeRng = splitStreams ? new SeededRng(resumed?.episodeRng ?? (seed ^ 0x5EED)) : rng;
 if (resumed) env.restoreState(resumed.env);
-else initializeTrainingEpisode(env, seed, rng, endgameCurriculum);
+else initializeTrainingEpisode(env, seed, episodeRng, endgameCurriculum);
 
 // Instantiate appropriate agent type
 type Agent = QLearningAgent | LinearQLearningAgent;
@@ -608,6 +635,13 @@ let episodes = resumed?.counters.episodes ?? 0;
 let episodeStartedAt = startedAt;
 let totalWins = resumed?.counters.totalWins ?? 0;  // # training episodes that ended in a win (pelletsLeft=0)
 
+/** What exploration asked for and what it did. `random` counts decisions that
+ *  took the random branch; `randomChoice` those that also had more than one
+ *  candidate, since a filter that leaves one makes exploring impossible.
+ *  Null after resuming a state saved before this was counted. */
+const exploration: ExplorationCounts | null = resumed ? (resumed.exploration ?? null)
+  : { requested: 0, random: 0, randomChoice: 0, singleCandidate: 0 };
+
 let lastPolicy: { sha256: string; featureSchema: number | null } | null = null;
 const writePolicy = (): void => {
   // Atomic write: serialize to a tmp file then rename. A SIGKILL during the
@@ -631,7 +665,9 @@ const getAgentSize = (): number => {
   }
 };
 
-const runConfig = () => ({ algorithm, trainActions: actionSets.train, playActions: actionSets.play, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) });
+const runConfig = () => ({ algorithm, trainActions: actionSets.train, playActions: actionSets.play, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }),
+  // Only when set, so runs saved before these flags existed still resume.
+  ...(epsSteps > 0 ? { epsSteps, epsEnd } : {}), ...(splitStreams ? { splitStreams } : {}) });
 
 // The settings a resume must reproduce. The step limit may change; the rest decides
 // what is learned or measured, including defaults the flags left out.
@@ -671,6 +707,8 @@ const saveTrainingState = (): void => {
     env: env.saveState(),
     decision: nextDecision,
     rng: rng.position,
+    ...(splitStreams ? { episodeRng: episodeRng.position } : {}),
+    exploration,
     counters: { totalSteps, episodes, totalWins, lastEvalStep, elapsedMs: Date.now() - startedAt, episodeElapsedMs: Date.now() - episodeStartedAt },
     stats: trainer.stats,
     panelWinRates,
@@ -706,6 +744,13 @@ const writeSummary = (reason: string): void => {
     },
     qTableSize: getAgentSize(),
     epsilon: agent.hyper.epsilon,
+    exploration: exploration && totalSteps > 0 ? {
+      ...exploration,
+      requestedFraction: exploration.requested / totalSteps,
+      randomFraction: exploration.random / totalSteps,
+      randomChoiceFraction: exploration.randomChoice / totalSteps,
+      singleCandidateFraction: exploration.singleCandidate / totalSteps,
+    } : null,
     trainingWins: totalWins,            // # training episodes that hit pelletsLeft=0
     trainingWinRate: episodes > 0 ? totalWins / episodes : 0,
     meanScoreAll: mean(scores),
@@ -744,6 +789,8 @@ console.log(`[init] α=${alpha} γ=${gamma} nStep=${nStep} ε=${epsilon} decay=$
 if (algorithm === 'tabular' && epsilonMinDecay < 1) {
   console.log(`[init] epsilonMinDecay=${epsilonMinDecay} epsilonMinFloor=${epsilonMinFloor} (second-stage floor decay, engages once ε reaches epsMin)`);
 }
+if (epsSteps > 0) console.log(`[init] ε schedule: ${epsilon} → ${epsEnd} at step ${epsSteps}, floor ${epsilonMin}`);
+if (splitStreams) console.log('[init] episode seeds use their own random stream');
 console.log(`[init] outDir=${outDir}`);
 console.log(`[init] reportEvery=${reportEvery}s evalEvery=${evalEvery}ep snapshotEvery=${snapshotEvery}s`);
 if (endgameCurriculum > 0) {
@@ -823,6 +870,7 @@ const stepOnce = (): boolean => {
   const obs = nextDecision?.obs ?? env.observe();
   const legal = nextDecision?.legal ?? policyActions(env, agent);
   const randomDraws: number[] = [];
+  if (epsSteps > 0) agent.hyper.epsilon = Math.max(epsilonMin, epsilon * (epsEnd / epsilon) ** (totalSteps / epsSteps));
   const epsForDecision = effectiveEpsilon(obs);
   const action = agent.act(obs, legal, () => {
     const v = rng.next();
@@ -836,6 +884,14 @@ const stepOnce = (): boolean => {
     : null;
   const nearestPellet = diagnosticLog ? nearestPelletDistance() : null;
   const actionSource = epsForDecision > 0 && (randomDraws[0] ?? 1) < epsForDecision ? 'random' : 'policy';
+  if (exploration) {
+    exploration.requested += epsForDecision;
+    if (legal.length === 1) exploration.singleCandidate += 1;
+    if (actionSource === 'random') {
+      exploration.random += 1;
+      if (legal.length > 1) exploration.randomChoice += 1;
+    }
+  }
   const res = env.step(action);
   const nextLegal = res.done ? [] : policyActions(env, agent);
   agent.update(obs, action, res.reward, res.obs, res.done, nextLegal, tdClip);
@@ -884,7 +940,7 @@ const stepOnce = (): boolean => {
       `${episodes},${score},${length},${agent.hyper.epsilon.toFixed(6)},${getAgentSize()},${sps.toFixed(0)},${pelletsLeft},${termReason}\n`,
     );
     episodeStartedAt = Date.now();
-    initializeTrainingEpisode(env, rng.int(1_000_000), rng, endgameCurriculum);
+    initializeTrainingEpisode(env, episodeRng.int(1_000_000), episodeRng, endgameCurriculum);
     if (diagnosticLog) {
       writeFileSync(diagnosticLogPath, `${diagnosticLines.join('\n')}\n`);
       console.log(`[diagnostic] wrote ${diagnosticLogPath}`);

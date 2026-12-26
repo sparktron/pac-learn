@@ -2361,3 +2361,84 @@ for s in 31 43 59 71 89; do
 done
 scripts/planner-panel.sh "$O/bundled-none" policies/linear-endgame-seed31.json none 153000000 1000 2
 ```
+
+## 2026-12-24 — Phase 2B: vote and arms A-F
+
+Revision `d525ea2` plus the phase 2B changes, Node 22.23.5, Classic, two ghosts,
+1,000 steps. Greedy play, 1,000 games per training seed. Cells are
+clears/captures/timeouts. Arms are defined in the journal entry of this date.
+
+Vote of the five Gate 1 f1 policies (equal votes go to the earliest member):
+
+| Policy | 153M none | 174M none | 153M verified-endgame | 174M verified-endgame |
+|---|---:|---:|---:|---:|
+| Vote | 909/91/0 | 909/91/0 | 997/2/1 | 995/0/5 |
+| Seed 71 (chosen on 153M) | 951/45/4 | 949/49/2 | - | 997/0/3 |
+
+Vote against each member on 174M, points: 31 -1.1, 43 +6.8, 59 +8.2, 71 -4.0, 89 -1.8.
+
+Arms, 250,000 steps, 153M:
+
+| Arm | Play filter | 31 | 43 | 59 | 71 | 89 |
+|---|---|---:|---:|---:|---:|---:|
+| A | none | 309/691/0 | 350/650/0 | 350/650/0 | 310/690/0 | 350/650/0 |
+| B | none | 907/87/6 | 511/442/47 | 422/578/0 | 904/93/3 | 880/120/0 |
+| C | none | 921/78/1 | 959/41/0 | 971/27/2 | 905/95/0 | 918/82/0 |
+| D | none | 911/89/0 | 913/83/4 | 894/106/0 | 910/88/2 | 911/83/6 |
+| E | none | 985/10/5 | 992/6/2 | 989/10/1 | 989/7/4 | 989/9/2 |
+| F | none | 0/1000/0 | 0/1000/0 | 0/1000/0 | 0/1000/0 | 0/1000/0 |
+| A | verified-endgame | 994/3/3 | 999/1/0 | 999/1/0 | 994/3/3 | 999/1/0 |
+| B | verified-endgame | 989/5/6 | 992/1/7 | 990/4/6 | 997/1/2 | 995/1/4 |
+| C | verified-endgame | 998/0/2 | 999/0/1 | 995/3/2 | 995/3/2 | 995/3/2 |
+| D | verified-endgame | 999/1/0 | 998/2/0 | 996/4/0 | 1000/0/0 | 996/1/3 |
+| E | verified-endgame | 992/4/4 | 995/4/1 | 994/6/0 | 996/3/1 | 993/5/2 |
+| F | verified-endgame | 998/0/2 | 998/0/2 | 998/0/2 | 998/0/2 | 998/0/2 |
+| A | escape | 955/7/38 | 992/1/7 | 992/1/7 | 934/7/59 | 992/1/7 |
+| B | escape | 897/11/92 | 761/6/233 | 858/11/131 | 922/2/76 | 993/3/4 |
+| C | escape | 986/5/9 | 984/1/15 | 990/4/6 | 966/6/28 | 966/6/28 |
+| D | escape | 952/2/46 | 910/6/84 | 988/8/4 | 911/6/83 | 900/4/96 |
+| E | escape | 985/10/5 | 992/6/2 | 989/10/1 | 989/7/4 | 989/9/2 |
+| F | escape | 985/5/10 | 985/5/10 | 985/5/10 | 985/5/10 | 985/5/10 |
+
+Screen, 50,000 steps, seeds 31/43/89, first 200 games, totals of 600:
+
+| Arm | none | verified-endgame | escape |
+|---|---:|---:|---:|
+| A | 211/389/0 | 600/0/0 | 594/0/6 |
+| B | 346/180/74 | 595/2/3 | 411/1/188 |
+| C | 544/56/0 | 600/0/0 | 599/0/1 |
+| D | 556/40/4 | 598/1/1 | 551/2/47 |
+| E | 595/1/4 | 598/1/1 | 595/1/4 |
+| F | 0/600/0 | 598/0/2 | 589/2/9 |
+
+Training cost and exploration. CPU is the median of four alternating
+100,000-step runs, seed 31. Fractions are of all 250,000-step decisions, five seeds;
+the requested random fraction was 0.158 for every arm.
+
+| Arm | Steps per CPU s | Random with a choice | One allowed move | Episodes | Training clears |
+|---|---:|---:|---:|---:|---:|
+| A | 40,005 | 0.158 | 0.001 | 21,559 | 12 |
+| B | 21,464 | 0.158 | 0.001 | 16,329 | 79 |
+| C | 35,695 | 0.158 | 0.001 | 15,125 | 85 |
+| D | 21,301 | 0.158 | 0.001 | 16,181 | 57 |
+| E | 19,774 | 0.103 | 0.351 | 2,212 | 2,177 |
+| F | 31,932 | 0.102 | 0.355 | 2,194 | 2,156 |
+
+Browser time per action choice, microseconds, seed-31 policies on E's states, no
+filter, three rounds of four games, 64 copies per timing, load average about 12:
+
+| Arm | Mean | p50 | p95 |
+|---|---:|---:|---:|
+| A | 6.5-7.0 | 3.1 | 25.0-26.6 |
+| B | 14.7-15.5 | 10.9 | 37.5-42.2 |
+| C | 8.4-8.8 | 6.2 | 26.6-28.1 |
+| E | 14.7-15.2 | 10.9 | 37.5-40.6 |
+| F | 6.4-6.8 | 3.1 | 25.0-26.6 |
+
+With the verified-endgame filter, p95 was 0.55-0.60 ms for C and 0.60-0.65 ms for
+B: route search dominates.
+
+```bash
+scripts/arms-2b.sh screen bench-out/arms-2b
+scripts/arms-2b.sh full bench-out/arms-2b
+```

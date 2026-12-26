@@ -1,5 +1,6 @@
 import { MAZES } from '../mazes/mazes';
 import type { EnvParams } from '../env/environment';
+import type { EscapeFeatures } from '../env/escapeRoutes';
 import type { ActionSets } from './actionSets';
 import {
   featureCount,
@@ -22,17 +23,18 @@ import { LINEAR_HYPER_DEFAULTS } from './hyperDefaults';
 
 /** Feature schema version → the observation features it was trained on.
  *  Versions below 6 are discarded on load (see linearQlearning.ts). */
-const SCHEMA_FEATURES: Record<number, { corridorExitFeature: boolean; escapeFeatures: boolean }> = {
+export const SCHEMA_FEATURES: Record<number, { corridorExitFeature: boolean; escapeFeatures: EscapeFeatures }> = {
   6: { corridorExitFeature: false, escapeFeatures: false },
   7: { corridorExitFeature: true, escapeFeatures: false },
   8: { corridorExitFeature: false, escapeFeatures: true },
   9: { corridorExitFeature: true, escapeFeatures: true },
+  10: { corridorExitFeature: false, escapeFeatures: 'depth' },
 };
 
 export interface LinearPolicySchema {
   version: number;
   corridorExitFeature: boolean;
-  escapeFeatures: boolean;
+  escapeFeatures: EscapeFeatures;
   featureCount: number;
   mazeId: string;
   numGhosts: number;
@@ -63,7 +65,7 @@ export function readLinearPolicySchema(data: unknown): SchemaResult {
     return fail(`feature schema version ${version} is not supported (supported: ${Object.keys(SCHEMA_FEATURES).join(', ')}); `
       + 'older weights were fitted to different features');
   }
-  if (data.escapeFeatures !== undefined && typeof data.escapeFeatures !== 'boolean') return fail('escapeFeatures is not a boolean');
+  if (data.escapeFeatures !== undefined && typeof data.escapeFeatures !== 'boolean' && data.escapeFeatures !== 'depth') return fail('escapeFeatures is not a boolean or "depth"');
   if ((data.escapeFeatures ?? false) !== features.escapeFeatures) {
     return fail(`escapeFeatures=${String(data.escapeFeatures ?? false)} contradicts schema version ${version}`);
   }

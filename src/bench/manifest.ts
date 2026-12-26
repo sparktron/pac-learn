@@ -154,7 +154,7 @@ export const checkManifestsAgree = (
  */
 export const checkTrainingManifest = (
   m: unknown,
-  expected: { trainingSteps: number; seed: number; algorithm?: string; routePlanner?: string; checkpointSha256: string | null },
+  expected: { trainingSteps: number; seed: number; algorithm?: string; routePlanner?: string | null; checkpointSha256: string | null },
 ): string[] => {
   const structural = checkManifest(m, 'manifest.json');
   if (structural.length) return structural;

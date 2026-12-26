@@ -4651,3 +4651,110 @@ route search.
 
 **Lesson.** On a shared machine, compare CPU time in alternating pairs. Check that
 a new test passes on correct code before trusting the faults it catches.
+
+## 2026-12-24 — Which escape inputs and training filter work best (phase 2B)
+
+**Context.** Gate 1 showed that five escape inputs let a policy clear 85-95% of
+boards with no filter. It did not say which part mattered, whether several such
+policies would do better together, or how clipping and a training filter interact
+with the inputs.
+
+**Hypotheses.** (1) A majority vote of the five archived policies beats the best
+one chosen on other games. (2) Escape depth alone keeps most of the benefit.
+(3) Clipping the learning error at 100, and training behind the endgame filter,
+each improve unfiltered play.
+
+**Setup.** Six arms, linear, 250,000 steps, seeds 31/43/59/71/89. Reward,
+discount, target sync and step cap are unchanged. Exploration now depends on steps, not
+episodes (.30 to .07 over 250,000 steps, floor .05), and boards and exploration
+have separate random streams, so arms with one seed play one list of boards.
+
+| Arm | Escape inputs | Training filter | Clip |
+|---|---|---|---:|
+| A | none | none | off |
+| B (reference) | all five | none | off |
+| C | depth only | none | off |
+| D | all five | none | 100 |
+| E | all five | endgame | 100 |
+| F | none | endgame | 100 |
+
+Each policy played games 153000000-153000999 three ways: no filter, verified
+endgame filter, escape filter. This panel had been opened before, so these are
+development results. A 50,000-step screen on three seeds came first, for cost and
+stability only. The 250,000-step runs continue the screened runs exactly.
+
+**Changes.** `escapeFeatures=depth` (schema 10); `epsSteps`/`epsEnd`,
+`splitStreams` and exploration counts in the bench; voting in `planner-eval.ts`;
+`scripts/arms-2b.sh`. Two fixes to the tools: code provenance no longer fails on a
+symlinked `node_modules`, and the paired report accepts arms whose environments
+differ only in the policy inputs their schema names. It rebuilds each fingerprint
+to check this.
+
+**Validation.**
+
+- Four older recipes trained identically before and after the change. A state file
+  saved by the previous commit resumes in the new code.
+- The archived policies replayed all 5,000 recorded 174M games exactly.
+- Every run's settings, checkpoint and game set were checked before use. The
+  report still rejects an environment with a different step cap.
+- 431 tests, typecheck and lint pass.
+- Artifacts: `bench-out/arms-2b/` (`reports/`, `50k/`, `250k/`, `eval-*`, `vote/`,
+  `browser/`). Tables are in `test_history.md`.
+
+**Result: voting.** Hypothesis 1 is rejected. The vote cleared 909 of 1,000 on each
+panel. Seed 71, chosen on 153M, cleared 949 on 174M: the vote is 4.0 points worse
+(95% interval -6.0 to -2.0). It beats only the two weakest members.
+
+**Result: arms,** clears / captures / timeouts of 5,000:
+
+| Arm | No filter | Worst seed | Verified endgame filter |
+|---|---|---:|---|
+| A | 1,669 / 3,331 / 0 | 30.9% | 4,985 / 9 / 6 |
+| B | 3,624 / 1,320 / 56 | 42.2% | 4,963 / 12 / 25 |
+| C | 4,674 / 323 / 3 | 90.5% | 4,982 / 9 / 9 |
+| D | 4,539 / 449 / 12 | 89.4% | 4,989 / 8 / 3 |
+| E | 4,944 / 42 / 14 | 98.5% | 4,970 / 22 / 8 |
+| F | 0 / 5,000 / 0 | 0% | 4,990 / 0 / 10 |
+
+- Without a filter: C beats B by 21.0 points (19.7 to 22.3), clipping adds 18.3
+  (D against B, 16.8 to 19.6), and the training filter adds 8.1 more (E against D,
+  7.0 to 9.2). Depth alone beats all five inputs plus clipping by 2.7 (1.5 to 3.9).
+- With the verified endgame filter every arm clears at least 99.3%. E is 0.4 points
+  below D (-0.8 to -0.02), and the same amount below F, where the interval includes zero.
+- Cost: B trains at about 21,500 steps per CPU second, C at 35,700 (40% less CPU),
+  E at 19,800. In the browser, without a filter, one action choice takes C 29-34%
+  less time than B at p95 (about 27 against 40 microseconds). All five inputs add
+  about 8 microseconds on average, depth alone about 2.
+
+**Failures and surprises.**
+
+- B was meant to resemble the Gate 1 policies and is 17.6 points worse than them on
+  the same games. Its weights are not unusually large. Seeds 43 and 59 are the
+  weak ones (511 and 422 clears). The exploration schedule, random streams and
+  board lists all changed at once, so the cause is not known. Unclipped training
+  with all five inputs is therefore fragile, and gains over B look larger than
+  gains over Gate 1: E +8.8, C +3.4, D +0.7 (interval includes zero).
+- E's 5,000 unfiltered games are identical to its escape-filtered games. It has
+  learned to obey the filter. It still needs the escape search for its inputs.
+- F clears nothing without a filter. E and F both learned almost no weight for
+  nearby ghosts, because the filter made that input irrelevant in training. E can
+  still see danger through the escape inputs, F cannot.
+- F's five policies play identically, and A's five play only three different ways.
+  Their training seeds are not five independent results.
+- Behind the endgame filter about 35% of training decisions had one allowed move,
+  so only 10% were random choices, against 16% in the unfiltered arms.
+
+**Limitations.** One opened panel. The machine was running other jobs, so the
+browser figures are not the idle measurement the plan asked for; arms were
+interleaved on the same states, so the ratios are more reliable than the times.
+C and D differ in two ways (inputs and clip), so that comparison has no single cause.
+
+**Decision.** E is the research candidate. C is kept as the cheaper one, since it
+loses nothing to B and passes the 25% latency rule, although the saving is
+hundredths of a millisecond per move. No default changes: the plan excludes it
+at this stage, and with the production filter on no arm gains 2 points. Drop
+voting. Untested: depth alone with E's filter and clip.
+
+**Lesson.** A filter used in training hides what the policy failed to learn. Always
+score a policy without it. Recheck the reference arm against its archive before
+quoting gains over it.
