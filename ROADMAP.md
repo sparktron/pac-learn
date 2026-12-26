@@ -22,14 +22,15 @@ This order supersedes the December 15 next steps. Retain the assisted default.
      previous step: 32% less CPU for linear and 18% for tabular, with identical
      results.
      The arm comparisons are finished (`scripts/arms-2b.sh`; journal entry
-     2026-12-24). Research candidate: arm E, five escape inputs trained behind
-     the endgame filter with TD clip 100, 98.9% unfiltered clears on the 153M
-     development panel. Cheaper candidate: arm C, escape depth only, 93.5%.
-     Majority voting was no better than the best single policy. No default
-     changed: with the production filter on, no arm gains 2 points.
-   - **Next:** phase 3, with E as the reference as well as B. Arm C with E's
-     filter and clip is an obvious missing cell and is cheap to run. E plays
-     exactly as if the escape filter were on, so report it as feature-assisted.
+     2026-12-24 and 2026-12-25). Research candidate: arm G, escape depth only,
+     trained behind the endgame filter with TD clip 100: 98.8% unfiltered clears
+     on the 153M development panel. It ties arm E (all five inputs, 98.9%) and
+     needs about 30% less training CPU. The interval still allows a loss of 0.7
+     points to E, so keep E as the comparison. Majority voting was no better than
+     the best single policy. No default changed: with the production filter on, no
+     arm gains 2 points.
+   - **Next:** phase 3, with G as the reference as well as B. G's inputs still
+     come from the escape search, so report it as feature-assisted.
 3. Learn 4/8/16-step risk and progress on learner decisions, including risks
    taken in successful games. Score paired gains and lost clears.
 4. Only if justified, distill into a model without escape-search inputs.

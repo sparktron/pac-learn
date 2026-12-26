@@ -2442,3 +2442,27 @@ B: route search dominates.
 scripts/arms-2b.sh screen bench-out/arms-2b
 scripts/arms-2b.sh full bench-out/arms-2b
 ```
+
+## 2026-12-25 — Phase 2B: arm G (depth only, endgame training filter, clip 100)
+
+Revision `f7aa0f3` plus the arm G line in `scripts/arms-2b.sh`. Setup and cells as
+in the 2026-12-24 entry: 250,000 steps, 153M, clears/captures/timeouts.
+
+| Arm | Play filter | 31 | 43 | 59 | 71 | 89 |
+|---|---|---:|---:|---:|---:|---:|
+| G | none | 989/3/8 | 992/4/4 | 991/3/6 | 984/7/9 | 985/9/6 |
+| G | verified-endgame | 998/1/1 | 998/0/2 | 998/0/2 | 998/0/2 | 998/0/2 |
+| G | escape | 982/6/12 | 985/5/10 | 985/5/10 | 984/5/11 | 985/5/10 |
+
+Behind each filter, two of G's five policies play identically.
+
+Exploration, all 250,000-step decisions: random with a choice 0.102, one allowed
+move 0.356, 2,190 episodes, 2,159 training clears.
+
+Training cost, seed 31, median of four alternating 100,000-step runs, steps per CPU
+second: B 28,218, C 44,106, E 24,588, G 34,933. Compare these only with each other;
+the 2026-12-24 figures were taken under a different load.
+
+```bash
+scripts/arms-2b.sh full bench-out/arms-2b
+```
