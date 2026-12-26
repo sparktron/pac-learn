@@ -1,7 +1,7 @@
 /** Node-side fields for run manifests (see src/bench/manifest.ts). */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import type { EnvParams } from '../../src/env/environment';
 import { MAZES } from '../../src/mazes/mazes';
 import { canonicalJson, MANIFEST_SCHEMA, type GameRange, type RunManifest } from '../../src/bench/manifest';
@@ -31,9 +31,13 @@ export const codeProvenance = (): RunManifest['code'] => {
     if (dirty) {
       const h = createHash('sha256').update(diff);
       for (const path of untracked) {
-        const size = statSync(path).size;
+        // A link (a worktree's shared node_modules, say) counts by its target
+        // path: reading through it would fail on a directory.
+        const stat = lstatSync(path);
+        const size = stat.size;
         h.update(`\0${path}\0${size}\0`);
-        if (size <= UNTRACKED_HASH_LIMIT) h.update(readFileSync(path));
+        if (stat.isSymbolicLink()) h.update(readlinkSync(path));
+        else if (stat.isFile() && size <= UNTRACKED_HASH_LIMIT) h.update(readFileSync(path));
       }
       diffSha256 = h.digest('hex');
     }

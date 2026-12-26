@@ -3,7 +3,7 @@ import { DIR_VEC, DIRECTIONS, Direction, Action, actionToDirection, directionToA
 import { SeededRng } from '../engine/prng';
 import { MAZES } from '../mazes/mazes';
 import { DEFAULT_REWARD } from '../rl/rewardPresets';
-import { EscapeRoutes, supportsRouteGuard } from './escapeRoutes';
+import { EscapeRoutes, supportsRouteGuard, type EscapeFeatures } from './escapeRoutes';
 import { routePlannerActions, type RoutePlanner, type RouteStats } from './survivalPlanner';
 import { CorridorExitGraph } from './corridorExit';
 import { canPacmanEnter } from './pacmanTraversal';
@@ -78,8 +78,9 @@ export interface EnvParams {
   ghostAITypes?: Partial<Record<number, GhostAIType>>;
   corridorExitFeature?: boolean;
   /** Attach the guard's per-action escape values to observations as features
-   *  (ML_INDEPENDENCE_PLAN §1). Observation only; dynamics are unchanged. */
-  escapeFeatures?: boolean;
+   *  (ML_INDEPENDENCE_PLAN §1). Observation only; dynamics are unchanged.
+   *  'depth' attaches only the escape depth, one value per action. */
+  escapeFeatures?: EscapeFeatures;
 }
 
 export interface GhostState { id: number; pos: { x: number; y: number }; aiType: GhostAIType; edibleTimer: number; releaseDelay: number; inBox: boolean; lastDir: Direction | null; pendingReverse: boolean; /** Targeting role 0=Blinky,1=Pinky,2=Inky,3=Clyde (A2). Undefined → id%4. */ personality?: number; }
@@ -591,8 +592,11 @@ export class PacmanEnvironment {
       if (margins) observation.corridorExitMargins = margins;
     }
     if (this.params.escapeFeatures) {
-      observation.escapeActionFeatures = this.escapeGraph().actionFeatures(
-        this.world, pacPos, this.ghosts, this.pelletsLeft, this.isScatterPhase());
+      const routes = this.escapeGraph();
+      const scatter = this.isScatterPhase();
+      observation.escapeActionFeatures = this.params.escapeFeatures === 'depth'
+        ? routes.depthFeatures(this.world, pacPos, this.ghosts, this.pelletsLeft, scatter)
+        : routes.actionFeatures(this.world, pacPos, this.ghosts, this.pelletsLeft, scatter);
     }
     return observation;
   }

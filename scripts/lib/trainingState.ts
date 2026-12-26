@@ -23,6 +23,9 @@ export const TRAINING_STATE_FILE = 'training-state.bin';
  *  not what is learned. Limits count from the start of the original run. */
 export const RESUME_FLAGS = ['episodes', 'trainingSteps', 'durationMin', 'reportEvery', 'snapshotEvery'];
 
+/** Sums over the run's decisions (see `exploration` in overnight-bench.ts). */
+export interface ExplorationCounts { requested: number; random: number; randomChoice: number; singleCandidate: number }
+
 export interface TrainingState {
   schema: typeof TRAINING_STATE_SCHEMA;
   /** The run's command-line flags, without resume= and outDir=. */
@@ -39,6 +42,10 @@ export interface TrainingState {
    *  Missing from older files: the resume then computes it from the board. */
   decision?: Decision | null;
   rng: number;
+  /** Position of the episode-seed stream; only with splitStreams=1. */
+  episodeRng?: number;
+  /** Missing from older files, which did not count it. */
+  exploration?: ExplorationCounts | null;
   counters: { totalSteps: number; episodes: number; totalWins: number; lastEvalStep: number; elapsedMs: number; episodeElapsedMs: number };
   stats: { episodeScores: number[]; episodeLengths: number[]; epsilons: number[] };
   panelWinRates: number[];

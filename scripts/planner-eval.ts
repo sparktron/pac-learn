@@ -1,5 +1,7 @@
 /** Frozen-policy evaluation of a route planner on held-out full-board games.
  *   vite-node scripts/planner-eval.ts -- OUT.json POLICY.json PLANNER SEED_BASE GAMES [SEED ...]
+ * POLICY.json may be a comma-separated list: those policies then play by majority
+ * vote (src/rl/voting.ts), and the summary counts how often they agreed.
  * PLANNER: escape | verified | endgame | verified-endgame | none.
  * Same protocol as route-study.ts (reset(seed), tie RNG seed ^ 0xE0A1). Extra
  * seeds after GAMES replace the range (development cases). Records per-game
@@ -16,6 +18,7 @@ import { isRoutePlanner, STALL, SURVIVAL } from '../src/env/survivalPlanner';
 import { assertClean, checkGameSeeds } from '../src/bench/integrity';
 import { LINEAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
 import { buildLinearAgent, preparePolicyEnv } from '../src/rl/policySchema';
+import { voteGreedy } from '../src/rl/voting';
 import { buildManifest, codeProvenance, environmentInfo, gameRange, sha256 } from './lib/provenance';
 
 // Experiment overrides: --survival mode,depth,samples,budget[,radius]  --stall steps
@@ -36,8 +39,18 @@ const seeds = extra.length ? extra.map(Number) : Array.from({ length: games }, (
 assertClean(checkGameSeeds(seeds, 'game seeds'), 'planner-eval');
 codeProvenance(); // snapshot the code this process loaded, before the games run
 
-const policyText = readFileSync(policyPath, 'utf8');
-const loaded = buildLinearAgent(JSON.parse(policyText), { hyper: LINEAR_HYPER_DEFAULTS });
+const policyTexts = policyPath.split(',').map(path => readFileSync(path, 'utf8'));
+const members = policyTexts.map(text => buildLinearAgent(JSON.parse(text), { hyper: LINEAR_HYPER_DEFAULTS }));
+const [loaded] = members;
+for (const { schema } of members) {
+  if (schema.version !== loaded.schema.version || schema.mazeId !== loaded.schema.mazeId || schema.numGhosts !== loaded.schema.numGhosts) {
+    throw new Error('Voting policies must share the feature schema, maze and ghost count');
+  }
+}
+const voters = members.length > 1 ? members.map(m => m.agent) : null;
+/** Votes for the chosen action → decisions with more than one candidate. */
+const agreement = new Array<number>(members.length + 1).fill(0);
+let voteTies = 0;
 const env = new PacmanEnvironment();
 preparePolicyEnv(env, loaded);
 if (!supportsRouteGuard(env.params)) throw new Error('Unsupported environment');
@@ -52,15 +65,18 @@ for (const seed of seeds) {
   env.reset(seed);
   env.routeStats = { decisions: 0, searches: 0, nodes: 0 };
   const ties = new SeededRng(seed ^ 0xE0A1);
+  const memberTies = voters?.map(() => new SeededRng(seed ^ 0xE0A1));
   let maxGap = 0;
   for (;;) {
     const t0 = performance.now();
     const candidates: Action[] = planner === 'none' ? env.getLegalActionIndices() : env.getRouteActions(planner);
-    const action = agent.actGreedy(env.observe(), candidates, () => ties.next());
+    const vote = voters && memberTies ? voteGreedy(voters, env.observe(), candidates, memberTies) : null;
+    const action = vote ? vote.action : agent.actGreedy(env.observe(), candidates, () => ties.next());
     const us = (performance.now() - t0) * 1000;
     hist[Math.min(BUCKETS, Math.floor(us / BUCKET_US))]++;
     if (us > maxUs) maxUs = us;
     decisions++; totalUs += us;
+    if (vote && candidates.length > 1) { agreement[vote.votes]++; if (vote.tied) voteTies++; }
     const { done, info } = env.step(action);
     maxGap = Math.max(maxGap, env.stepCount - env.lastPelletStep);
     if (!done) continue;
@@ -76,11 +92,12 @@ const summary = {
   meanLeft: rows.reduce((n, r) => n + r.left, 0) / rows.length,
   meanDecisionUs: totalUs / decisions, maxDecisionUs: maxUs, wallSeconds: (performance.now() - started) / 1000,
   searchesPerGame: rows.reduce((n, r) => n + r.searches, 0) / rows.length,
+  ...(voters ? { vote: { members: voters.length, agreement, ties: voteTies } } : {}),
 };
 console.log(JSON.stringify(summary));
 const manifest = buildManifest({
   kind: 'eval', environment: environmentInfo(env.params), featureSchema: loaded.schema.version,
-  config: { planner, survival: { ...SURVIVAL }, stallSteps: STALL.steps, ties: 'SeededRng(gameSeed ^ 0xE0A1)', policyActions: 'greedy' },
-  seed: null, games: gameRange(seeds), checkpoint: { path: policyPath, sha256: sha256(policyText) },
+  config: { planner, survival: { ...SURVIVAL }, stallSteps: STALL.steps, ties: 'SeededRng(gameSeed ^ 0xE0A1)', policyActions: voters ? `majority vote of ${voters.length}; equal votes to the earliest listed` : 'greedy' },
+  seed: null, games: gameRange(seeds), checkpoint: { path: policyPath, sha256: sha256(voters ? policyTexts.map(sha256).join(',') : policyTexts[0]) },
 });
 writeFileSync(output, JSON.stringify({ summary, manifest, latency: { bucketUs: BUCKET_US, hist, maxUs, decisions }, rows }) + '\n');

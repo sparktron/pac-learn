@@ -111,6 +111,20 @@ describe('escape-route features', () => {
     expect(env.nextRand()).toEqual(plain.nextRand());
   });
 
+  test('depth alone is the first of the five values, for walls too', () => {
+    const env = board();
+    const ghost = env.fork();
+    env.setParams({ escapeFeatures: true });
+    ghost.setParams({ escapeFeatures: 'depth' });
+    for (let step = 0; step < 40; step++) {
+      const full = env.observe().escapeActionFeatures!;
+      expect(ghost.observe().escapeActionFeatures).toEqual([0, 1, 2, 3].map(a => full[a * K]));
+      const action = env.getLegalActionIndices()[step % env.getLegalActionIndices().length];
+      if (env.step(action).done) break;
+      ghost.step(action);
+    }
+  });
+
   test('encode what the guard keeps and why', () => {
     const env = board();
     env.setParams({ escapeFeatures: true });

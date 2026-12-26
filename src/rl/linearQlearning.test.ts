@@ -263,6 +263,18 @@ describe('LinearQLearningAgent', () => {
     expect(both.load(policy)).toBe(false);
   });
 
+  test('the depth-only escape input is one value per action under its own schema', () => {
+    const depth = new LinearQLearningAgent(hyper(), false, undefined, 'depth');
+    expect(depth.w.length).toBe(NUM_FEATURES + 1);
+    const state = obs({ escapeActionFeatures: [0.1, 0.2, 0.3, 0.4] });
+    expect(extractFeatures(state, toAction(2), false, 'depth')[NUM_FEATURES]).toBe(Math.fround(0.3));
+    const policy = depth.serialize('maze', 2);
+    expect(policy).toMatchObject({ escapeFeatures: 'depth', version: 10 });
+    expect(new LinearQLearningAgent(hyper(), false, undefined, true).load(policy)).toBe(false);
+    expect(new LinearQLearningAgent(hyper(), false, undefined, 'depth').load(policy)).toBe(true);
+    expect(() => new LinearQLearningAgent(hyper(), true, undefined, 'depth')).toThrow(/corridorExitFeature/);
+  });
+
   test('load preserves live weights when the feature schema version differs', () => {
     const a = new LinearQLearningAgent(hyper());
     a.update(obs(), toAction(0), 9, obs(), true, []);
