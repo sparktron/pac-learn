@@ -2466,3 +2466,30 @@ the 2026-12-24 figures were taken under a different load.
 ```bash
 scripts/arms-2b.sh full bench-out/arms-2b
 ```
+
+## 2026-12-29 — Phase 3 cost pilot (risk labels)
+
+Revision `9b86d88` plus the collector. Policies `bench-out/arms-2b/250k/{B,G}-*`, 100
+shared games from 181000000, no play filter, 16-step horizon, up to four decisions of
+each kind per game. Risk figures: futures 32–63 of 64. "Avoidable" means the move
+chosen on futures 0–31 cuts capture risk by at least 25 points; 95% intervals resample games.
+
+| Arm | Kind | Decisions | Labelled | Risk at 4 / 8 / 16 steps | Avoidable | Mean cut: 8 futures / 32 / longest escape |
+|---|---|---:|---:|---|---|---|
+| B | risky | 9,333 | 1,982 | 0.55 / 2.59 / 5.02% | 4.57% (3.43–5.84) | 3.14 / 3.35 / 1.99 |
+| B | stall | 20,542 | 1,150 | 0.13 / 0.32 / 0.70% | 0.51% (0.03–1.51) | 0.14 / 0.24 / 0.00 |
+| B | junction | 42,470 | 2,000 | 0.03 / 0.14 / 0.43% | 0.54% (0.26–0.86) | 0.28 / 0.30 / 0.00 |
+| B | ordinary | 162,351 | 2,000 | 0.09 / 0.27 / 0.57% | 0.27% (0.08–0.51) | 0.17 / 0.18 / 0.00 |
+| B | all, weighted | 234,696 | 7,132 | 0.10 / 0.35 / 0.73% | 0.51% (0.32–0.75) | 0.30 / 0.33 / 0.08 |
+| G | risky | 404 | 391 | 1.24 / 1.24 / 1.46% | 1.49% (0.00–3.89) | 1.36 / 1.36 / 1.36 |
+| G | all, weighted | 254,243 | 5,922 | 0.01 / 0.01 / 0.05% | 0.01% (0.00–0.03) | 0.01 / 0.01 / 0.00 |
+
+```bash
+source scripts/lib/node22.sh
+mkdir -p bench-out/risk-pilot/f8 bench-out/risk-pilot/f64
+for n in 8 64; do for p in {B,G}-{31,43,59,71,89}; do
+  node node_modules/vite-node/dist/cli.mjs scripts/collect-risk-data.ts -- \
+    bench-out/arms-2b/250k/$p/policy-latest.json bench-out/risk-pilot/f$n/$p.jsonl 181000000 100 $n 4
+done; done
+python3 scripts/risk-pilot-report.py bench-out/risk-pilot
+```

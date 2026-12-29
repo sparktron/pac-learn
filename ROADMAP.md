@@ -29,10 +29,15 @@ This order supersedes the December 15 next steps. Retain the assisted default.
      points to E, so keep E as the comparison. Majority voting was no better than
      the best single policy. No default changed: with the production filter on, no
      arm gains 2 points.
-   - **Next:** phase 3, with G as the reference as well as B. G's inputs still
-     come from the escape search, so report it as feature-assisted.
+   - Phase 3 uses G as the reference as well as B. G's inputs still come from
+     the escape search, so report it as feature-assisted.
 3. Learn 4/8/16-step risk and progress on learner decisions, including risks
    taken in successful games. Score paired gains and lost clears.
+   - **Done:** 100-game cost pilot (journal entry 2026-12-29). Labels are cheap
+     (about 16 ms per state) and eight futures are enough. Learn from B: G has
+     almost no avoidable 16-step risk.
+   - **Next:** play full games where B chooses from the eight-future labels
+     directly. Collect and fit only if that beats B by at least 2 points.
 4. Only if justified, distill into a model without escape-search inputs.
    Report feature-assisted and search-independent results separately.
 5. Confirm one frozen challenger on unused games and check browser performance
