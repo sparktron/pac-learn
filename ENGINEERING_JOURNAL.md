@@ -4891,3 +4891,181 @@ could be expected to do. If it does not beat B by 2 points, stop there.
 
 **Lesson.** Score a label-based choice on futures it did not see. Check where the
 avoidable risk is before deciding which decisions a model may change.
+
+## 2026-12-29 — Full games played from the risk labels themselves
+
+**Context.** The pilot above showed that labels are cheap and that one better move
+often removes near-term risk. It could not show whether that wins games. This test
+gives B the labels directly at every decision, before any model is trained.
+
+**Hypotheses and rule,** written before the run.
+
+1. Taking the move with the fewest captures in eight 16-step futures ("lowest")
+   clears at least 2 points more games than B alone, in at least four of five seeds,
+   with at most 0.5 points more timeouts. If it does not, stop work on these labels.
+2. It also beats the longest-escape filter, which uses escape depth alone.
+3. Random replacement at the same rate does not help.
+
+One stricter variant ("margin") changes a move only if the new one has at most one
+capture and at least two fewer. New games from 182000000, 100 per policy. If the
+interval for the first difference contains 2 points, extend to 200 games.
+
+**Setup.** `scripts/risk-label-play.ts`, the five B policies, 100 shared games each.
+Labels come from eight simulated futures with their own ghost seeds, never the live
+game's. If the policy's own move is not captured in any of them, it is kept. The random
+control uses each policy's own "lowest" change rate.
+
+**Validation.** A test checks that the counts match the pilot's recorded labels and
+leave the live game unchanged. The report requires every mode to cover the same games.
+Data and report: `bench-out/risk-play/`.
+
+**Result,** of 500 games, paired difference to B alone in points with a 95% interval
+over games:
+
+| Mode | Clears / captures / timeouts | Difference | Games gained / lost | Moves changed |
+|---|---|---|---|---:|
+| B alone | 367 / 123 / 10 | | | |
+| Longest escape | 448 / 4 / 48 | +16.2 (11.6 to 21.0) | 114 / 33 | not counted |
+| Lowest | 483 / 6 / 11 | +23.2 (19.4 to 27.4) | 121 / 5 | 0.28% |
+| Margin | 475 / 8 / 17 | +21.6 (18.2 to 25.2) | 111 / 3 | 0.14% |
+| Random | 333 / 164 / 3 | -6.8 (-10.6 to -3.0) | 25 / 59 | 0.22% |
+
+1. **Held.** "Lowest" gains 3 to 56 points in all five seeds, with 0.2 points more
+   timeouts. The interval excludes 2 points, so the run was not extended.
+2. **Held.** "Lowest" beats the longest-escape filter by 7.0 points (4.0 to 10.0).
+   It avoids most of that filter's timeouts.
+3. **Held.** Random changes lose games.
+
+**Failures and surprises.**
+
+- Changing about one move in 360 removes 95% of B's captures.
+- The gain is uneven. Seeds 31, 71 and 89 were already at 87% or more; most of it comes
+  from seeds 43 and 59.
+- Label play took 7 seconds per game, not the 2 seconds seen in a four-game smoke test
+  of a strong seed. The run took ten minutes instead of the planned four.
+
+**Limitations.** This is an upper bound, not a learned policy: it runs the real
+simulator at every move. Only the training seeds and games listed were tried. The
+random control's realized rate is a little lower than planned (0.22% against 0.28%)
+because the policies with the highest rates lose sooner.
+
+**Decision.** The rule passed: 16-step labels carry enough to win games. But B with
+perfect labels clears 96.6%, and G alone cleared 98.8% on two other panels. A model
+fitted for B is therefore not expected to beat G. Its value would be as a teacher for a
+policy that does not use the escape search. No default changed.
+
+**Lesson.** Test the labels in full games before fitting a model to them, and compare
+that ceiling with the best policy already available.
+
+## 2026-12-29 — The same label test on arm A, which has no escape inputs
+
+**Context.** B with its own labels still trails G. The labels are worth more if they lift
+a policy that does not use the escape search. Arm A has the nine basic inputs only.
+
+**Hypotheses and rule,** written before the run. Same script, modes and 100 games from
+182000000 as the B test, five A policies, plus G alone on those games.
+
+1. "Lowest" clears at least 2 points more than A alone, in at least four of five seeds,
+   with at most 0.5 points more timeouts.
+2. "Lowest" comes within 2 points of G alone, or beats it (point estimate). Only then is
+   a search-free model worth fitting, because these labels are its upper bound.
+
+The games are reused, so this compares arms on equal games; it is not fresh evidence for B.
+
+**Setup and validation.** Same script and report as the B test, unchanged. The report
+confirmed that all modes cover the same 500 games. Data: `bench-out/risk-play-a/`;
+G alone: `bench-out/risk-play-a-ref/`.
+
+**Result,** of 500 games, points with a 95% interval over games:
+
+| Mode | Clears / captures / timeouts | Difference to A alone | Games gained / lost | Moves changed |
+|---|---|---|---|---:|
+| A alone | 165 / 335 / 0 | | | |
+| Longest escape | 482 / 1 / 17 | +63.4 (55.8 to 71.6) | 322 / 5 | not counted |
+| Lowest | 490 / 10 / 0 | +65.0 (57.6 to 72.8) | 325 / 0 | 1.20% |
+| Margin | 475 / 25 / 0 | +62.0 (53.6 to 70.4) | 318 / 8 | 0.77% |
+| Random | 76 / 424 / 0 | -17.8 (-26.6 to -8.6) | 44 / 133 | 1.19% |
+
+G alone on the same games: 497 / 3 / 0.
+
+1. **Held.** "Lowest" gains 64 to 66 points for every policy, with no timeouts.
+2. **Passed on the point estimate, not proven.** "Lowest" is 1.4 points behind G alone
+   (-4.2 to +0.8), inside the 2-point limit, but the interval reaches past it.
+
+B with its labels is 2.8 points behind G alone on these games (-4.6 to -1.0).
+
+**Failures and surprises.**
+
+- The five A policies play only three different ways (also noted for phase 2B), so
+  "all five seeds" is weaker than it sounds. The ten captures come from three games.
+- A gains far more from its labels than B, and ends level with it (+1.4, -1.6 to 4.0).
+- The longest-escape filter does almost as well for A: "lowest" is 1.6 points better
+  (-1.8 to 4.8). The labels' advantage there is not established.
+
+**Limitations.** Upper bound with the real simulator at every move, on reused games.
+A learned model will miss some risky states, and it must act on 1.2% of moves, against
+0.28% for B.
+
+**Decision.** Fitting one small search-free risk model on A's states is justified. It
+should not be expected to beat G: the aim is similar play without the escape search.
+No default changed.
+
+**Lesson.** Check that policies from different seeds play differently before counting
+them as independent agreement.
+
+## 2026-12-29 — Collecting risk labels on arm A's states
+
+**Context.** Fitting a search-free risk model on A needs labelled states. A alone dies
+around step 316, and a corrected A plays on past step 470. A model trained only on A's
+own games would meet late-game states it never saw.
+
+**Hypothesis,** written before the run. Games guided by the labels contain far more
+stall and late-game decisions than A's own games, and avoidable risk is common enough in
+both to train on (at least 1,000 training states where the best move has at least 2 of
+8 fewer captures than A's own).
+
+**Configuration.** A policies 31, 43 and 71 only: 59 and 89 play the same games as 43.
+1,000 games from 183000000, each played twice per policy: by A alone, and guided by the
+least-captured move. Eight futures, up to 20 decisions of each kind per game.
+Labels always describe A's own continuation after the first move.
+Split fixed now by game number, across all policies and both sources: 0–599 training,
+600–799 calibration, 800–999 development.
+
+**Validation.** `scripts/risk-data-check.py` found all 6,000 games once each, one policy
+file per seed, one code version, and complete futures for every legal move. The guided
+collector plays the same games as the "lowest" full-game test (25 checked). Typecheck
+and lint clean, 435 of 435 tests. Data and report: `bench-out/risk-data-a/`.
+
+**Result.** 361,120 labelled states, 640 MB, 18 minutes with 12 jobs (170 CPU minutes).
+
+| | A's own games | Guided games |
+|---|---:|---:|
+| Clears / captures / timeouts of 3,000 | 902 / 2,098 / 0 | 2,885 / 115 / 0 |
+| Labelled states | 167,979 | 193,141 |
+| Training states | 100,581 | 116,606 |
+| Training states from step 316 on | 16,513 | 44,467 |
+| Training states during a stall | 4,215 | 13,663 |
+| 16-step capture risk of A's move, training decisions | 3.46% | 1.15% |
+| Training states with 2+ fewer captures possible | 5,351 | 1,741 |
+| The same, share of training decisions | 2.19% | 0.60% |
+
+**Held.** Guided games hold about three times the stall and late-game states, and the
+training part has 7,092 states with a clearly safer move.
+
+**Failures and surprises.**
+
+- The run took 18 minutes, not the planned 11.
+- The three policies often play the same game: 464 of 1,000 own games and 100 of 1,000
+  guided games are identical in all three. The real sample is smaller than the counts.
+- In guided games a clearly safer move exists in only 1 of 165 decisions. A model with
+  few false alarms matters as much as one that finds the risky states.
+
+**Limitations.** A "safer move" here is chosen and scored on the same eight futures, so
+some are luck. Fit to the capture shares, not to the best-looking move. States hold the
+ghosts and nine inputs per move, but not the pellet map; that needs a replay by seed.
+
+**Decision.** The data is sufficient for one small model. Weight by natural frequency
+when calibrating. No default changed.
+
+**Lesson.** Collect states from the corrected policy as well as the original one: the
+correction changes which states are visited and how rare the useful ones are.
