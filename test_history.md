@@ -2493,3 +2493,66 @@ for n in 8 64; do for p in {B,G}-{31,43,59,71,89}; do
 done; done
 python3 scripts/risk-pilot-report.py bench-out/risk-pilot
 ```
+
+## 2026-12-29 — B playing from its own risk labels (upper bound for phase 3)
+
+Revision `7a3926c` plus `scripts/risk-label-play.ts`. 100 shared games from 182000000,
+eight futures of 16 steps, no other play filter. Clears/captures/timeouts per seed:
+
+| Mode | 31 | 43 | 59 | 71 | 89 |
+|---|---:|---:|---:|---:|---:|
+| none | 93/7/0 | 49/41/10 | 42/58/0 | 96/4/0 | 87/13/0 |
+| escape | 88/2/10 | 79/0/21 | 89/2/9 | 93/0/7 | 99/0/1 |
+| lowest | 98/2/0 | 88/2/10 | 98/2/0 | 99/0/1 | 100/0/0 |
+| margin | 99/1/0 | 81/2/17 | 97/3/0 | 99/1/0 | 99/1/0 |
+| random | 91/9/0 | 34/63/3 | 26/74/0 | 93/7/0 | 89/11/0 |
+
+Random rates per seed: 0.0732%, 0.4602%, 0.6203%, 0.0543%, 0.1048%. Label play cost about
+7 s per game with 12 jobs on a busy machine; the whole run took 118 CPU minutes.
+
+```bash
+source scripts/lib/node22.sh
+# MODE: none, escape, lowest, margin, or random followed by the rate above
+node node_modules/vite-node/dist/cli.mjs scripts/risk-label-play.ts -- \
+  bench-out/arms-2b/250k/B-31/policy-latest.json bench-out/risk-play/B-31-MODE-182000000.json 182000000 100 MODE
+python3 scripts/risk-play-report.py bench-out/risk-play
+```
+
+## 2026-12-29 — A playing from its own risk labels, with G alone as reference
+
+Same script, settings and games as the B entry above. Clears/captures/timeouts:
+
+| Policy and mode | 31 | 43 | 59 | 71 | 89 |
+|---|---:|---:|---:|---:|---:|
+| A none | 32/68/0 | 33/67/0 | 33/67/0 | 34/66/0 | 33/67/0 |
+| A escape | 97/0/3 | 98/0/2 | 98/0/2 | 91/1/8 | 98/0/2 |
+| A lowest | 98/2/0 | 98/2/0 | 98/2/0 | 98/2/0 | 98/2/0 |
+| A margin | 95/5/0 | 95/5/0 | 95/5/0 | 95/5/0 | 95/5/0 |
+| A random | 13/87/0 | 17/83/0 | 17/83/0 | 12/88/0 | 17/83/0 |
+| G none | 99/1/0 | 99/1/0 | 100/0/0 | 100/0/0 | 99/1/0 |
+
+Random rates: 1.2242%, 1.1692%, 1.1692%, 1.2434%, 1.1692%. A's seeds 43, 59 and 89 share
+a rate; the five A policies play three different ways. Label play cost 1.8 s per game
+with ten jobs; the main batch took 3m13s and 35 CPU minutes. Data: `bench-out/risk-play-a/`.
+
+## 2026-12-29 — Risk dataset on arm A (phase 3)
+
+A policies 31, 43, 71; games 183000000–183000999; eight futures of 16 steps; up to 20
+decisions of each kind per game. Checked by `scripts/risk-data-check.py`.
+
+| Source, split | Games | Clears / captures | States | 2+ fewer captures possible |
+|---|---:|---:|---:|---:|
+| own, training | 1,800 | 545 / 1,255 | 100,581 | 5,351 |
+| own, calibration | 600 | 164 / 436 | 33,661 | 1,888 |
+| own, development | 600 | 193 / 407 | 33,737 | 1,680 |
+| guided, training | 1,800 | 1,726 / 74 | 116,606 | 1,741 |
+| guided, calibration | 600 | 578 / 22 | 38,273 | 657 |
+| guided, development | 600 | 581 / 19 | 38,262 | 591 |
+
+```bash
+source scripts/lib/node22.sh
+# add "guided" as the last argument for guided games; 100 games per file
+node node_modules/vite-node/dist/cli.mjs scripts/collect-risk-data.ts -- \
+  bench-out/arms-2b/250k/A-31/policy-latest.json bench-out/risk-data-a/A-31-own-183000000.jsonl 183000000 100 8 20
+python3 scripts/risk-data-check.py bench-out/risk-data-a 183000000 1000
+```

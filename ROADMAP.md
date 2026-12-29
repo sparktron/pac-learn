@@ -36,8 +36,19 @@ This order supersedes the December 15 next steps. Retain the assisted default.
    - **Done:** 100-game cost pilot (journal entry 2026-12-29). Labels are cheap
      (about 16 ms per state) and eight futures are enough. Learn from B: G has
      almost no avoidable 16-step risk.
-   - **Next:** play full games where B chooses from the eight-future labels
-     directly. Collect and fit only if that beats B by at least 2 points.
+   - **Done:** full games where B chooses from the eight-future labels directly:
+     96.6% clears against 73.4% for B alone and 89.6% behind the escape filter. This
+     needs the simulator at every move, so it is an upper bound.
+   - **Done:** the same test on arm A, which has no escape inputs: 98.0% clears
+     against 33.0% alone. G alone clears 99.4% of those games, so do not fit a model
+     to improve B or to beat G.
+   - **Done:** 361,120 labelled states from A's own and label-guided games
+     (183000000–183000999, split by game number; see the journal).
+   - **On hold:** fitting one small risk model without escape inputs on them. Even
+     perfect labels leave A behind G, so do this only if G's escape search is too slow
+     in the browser. Judge it by full games on new seeds against A alone, A behind
+     the escape filter and G alone. A's five policies play only three different ways.
+   - **Next:** confirm G against the current default on unused games (item 5).
 4. Only if justified, distill into a model without escape-search inputs.
    Report feature-assisted and search-independent results separately.
 5. Confirm one frozen challenger on unused games and check browser performance

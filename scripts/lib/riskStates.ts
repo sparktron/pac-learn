@@ -5,6 +5,7 @@
 import { SeededRng } from '../../src/engine/prng';
 import type { Action } from '../../src/engine/types';
 import type { PacmanEnvironment } from '../../src/env/environment';
+import type { Observation } from '../../src/env/observation';
 import { extractFeatures, type LinearQLearningAgent } from '../../src/rl/linearQlearning';
 
 export const HORIZON = 16;
@@ -52,12 +53,37 @@ function playOut(state: PacmanEnvironment, first: Action, ghostSeed: number, age
   }
 }
 
-/** Play one unfiltered source game and label up to `perCategory` random
- *  decisions of each category. More futures extend the same seed list. */
-export function collectGame(env: PacmanEnvironment, agent: LinearQLearningAgent, seed: number, futures: number, perCategory: number): SourceGame {
+/** Planning seeds for one decision. They never read the live game's stream. */
+function ghostSeedsAt(seed: number, step: number, futures: number): number[] {
+  const seeds = new SeededRng(seed ^ Math.imul(step + 1, 0x9E3779B1));
+  return Array.from({ length: futures }, () => Math.floor(seeds.next() * 2 ** 32));
+}
+
+/** Captures within the horizon, over `futures` futures of each move. Null when
+ *  the learner's own move has none: no other move can then be safer. */
+export function captureCounts(env: PacmanEnvironment, agent: LinearQLearningAgent, seed: number, own: Action, futures: number): Map<Action, number> | null {
+  const seeds = ghostSeedsAt(seed, env.stepCount, futures);
+  const count = (action: Action) => seeds.filter(s => playOut(env, action, s, agent).why === 'capture').length;
+  const risk = count(own);
+  return risk === 0 ? null : new Map(env.getLegalActionIndices().map(a => [a, a === own ? risk : count(a)]));
+}
+
+/** The move with the fewest captures; the learner's own move wins ties. */
+export function leastCaptured(agent: LinearQLearningAgent, obs: Observation, counts: Map<Action, number>, own: Action, ties: SeededRng): Action {
+  const best = Math.min(...counts.values());
+  return best === counts.get(own) ? own
+    : agent.actGreedy(obs, [...counts.keys()].filter(a => counts.get(a) === best), () => ties.next());
+}
+
+/** Play one source game and label up to `perCategory` random decisions of each
+ *  category. More futures extend the same seed list. A guided game plays the
+ *  least-captured move, to reach states the learner alone dies before;
+ *  `chosen` is still the learner's own move. */
+export function collectGame(env: PacmanEnvironment, agent: LinearQLearningAgent, seed: number, futures: number, perCategory: number, guided = false): SourceGame {
   const started = performance.now();
   const ties = new SeededRng(seed ^ 0xE0A1);
   const pick = new SeededRng(seed ^ 0x5A3B1E);
+  const swaps = new SeededRng(seed ^ 0x3C6EF3);
   const frequency: Record<Category, number> = { risky: 0, stall: 0, junction: 0, ordinary: 0 };
   const kept: Record<Category, Array<{ env: PacmanEnvironment; chosen: Action }>> = { risky: [], stall: [], junction: [], ordinary: [] };
   let obs = env.reset(seed);
@@ -72,14 +98,14 @@ export function collectGame(env: PacmanEnvironment, agent: LinearQLearningAgent,
     const slot = frequency[category] < perCategory ? frequency[category] : pick.int(frequency[category] + 1);
     frequency[category]++;
     if (slot < perCategory) kept[category][slot] = { env: env.fork(), chosen };
-    result = env.step(chosen);
+    const counts = guided ? captureCounts(env, agent, seed, chosen, futures) : null;
+    result = env.step(counts ? leastCaptured(agent, obs, counts, chosen, swaps) : chosen);
     obs = result.obs;
   } while (!result.done);
   const branching = performance.now();
   let branchSteps = 0;
   const states = CATEGORIES.flatMap(category => kept[category].map(({ env: at, chosen }): RiskState => {
-    const seeds = new SeededRng(seed ^ Math.imul(at.stepCount + 1, 0x9E3779B1));
-    const ghostSeeds = Array.from({ length: futures }, () => Math.floor(seeds.next() * 2 ** 32));
+    const ghostSeeds = ghostSeedsAt(seed, at.stepCount, futures);
     const view = at.observe();
     const pac = at.getPacmen()[0].pos;
     const graph = at.escapeGraph();

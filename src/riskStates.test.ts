@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { collectGame, HORIZON } from '../scripts/lib/riskStates';
+import { captureCounts, collectGame, HORIZON, leastCaptured } from '../scripts/lib/riskStates';
 import { SeededRng } from './engine/prng';
 import { PacmanEnvironment } from './env/environment';
 import { buildLinearAgent, preparePolicyEnv } from './rl/policySchema';
@@ -48,4 +48,33 @@ test('a branch plays the same game as the source under the same ghost seed', () 
     expect({ obs: y.obs, done: y.done, info: y.info }).toEqual({ obs: x.obs, done: x.done, info: x.info });
     if (x.done) break;
   }
+});
+
+test('capture counts match the recorded labels and leave the live game unchanged', () => {
+  const { states } = collectGame(env, loaded.agent, 42, 8, 50);
+  const ties = new SeededRng(42 ^ 0xE0A1);
+  let result, risky = 0, obs = env.reset(42);
+  do {
+    const own = loaded.agent.actGreedy(obs, env.getLegalActionIndices(), () => ties.next());
+    const label = states.find(s => s.step === env.stepCount);
+    if (label) {
+      const before = env.saveState();
+      const counts = captureCounts(env, loaded.agent, 42, own, 8);
+      expect(env.saveState()).toEqual(before);
+      const recorded = new Map(label.actions.map(a => [a.action, a.futures.filter(f => f.why === 'capture').length]));
+      expect(counts).toEqual(recorded.get(own) === 0 ? null : recorded);
+      if (counts) risky++;
+    }
+    result = env.step(own);
+    obs = result.obs;
+  } while (!result.done);
+  expect(risky).toBeGreaterThan(0);
+});
+
+test('a safer move replaces the learner move only when it has fewer captures', () => {
+  const obs = env.reset(42);
+  const [own, other] = env.getLegalActionIndices();
+  const ties = new SeededRng(1);
+  expect(leastCaptured(loaded.agent, obs, new Map([[own, 2], [other, 2]]), own, ties)).toBe(own);
+  expect(leastCaptured(loaded.agent, obs, new Map([[own, 2], [other, 1]]), own, ties)).toBe(other);
 });
