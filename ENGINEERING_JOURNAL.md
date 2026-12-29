@@ -4812,3 +4812,82 @@ stays as the comparison. Defaults are unchanged: with the production filter G ga
 **Lesson.** Once training used the filter and clip, the other four escape inputs
 added cost and no measurable clears. Retest which inputs matter after changing the
 training recipe.
+
+## 2026-12-29 — Phase 3 cost pilot: labels for which risks pay off
+
+**Context.** Phase 3 of the December 17 review needs labelled learner decisions.
+Before sizing that dataset, a 100-game pilot measures what one state costs and
+whether eight futures per move give usable labels.
+
+**Hypotheses,** written before the pilot ran. (A six-game smoke test had already
+shown about 10 ms per state, so cost is measured, not predicted.)
+
+1. For at least 10% of arm B's risky decisions (the chosen move is not one of the
+   longest escapes), another move lowers the 16-step capture risk by 25 points or more.
+2. Choosing the move with eight futures keeps at least 80% of the risk reduction
+   that 32 futures find, scored on 32 other futures.
+3. For arm G such decisions are under 1% of all decisions.
+
+**Setup.** New collector `scripts/collect-risk-data.ts`. The five B and five G
+policies each played the same 100 new games (seeds from 181000000, not used before)
+with no play filter. Up to four random decisions of each kind were kept per game:
+
+- risky: the chosen move is not one of the longest escapes;
+- stall: 30 or more steps since the last pellet;
+- junction: three or more legal moves;
+- ordinary: the rest.
+
+The kind never depends on how the game ended. Every legal move was then played for
+16 steps under the same ghost seeds, continuing with the same frozen policy. A
+future still running at step 16 is marked `cut`, not counted as survival to the end.
+The run with 8 futures measured cost; a second with 64 measured label quality.
+Averages are weighted back to how often each kind of decision occurs. Games 0–59 are
+for training, 60–79 for calibration and 80–99 for development, fixed by game number.
+
+**Validation.** `src/riskStates.test.ts` checks that labelling does not disturb the
+source game, that more futures only extend the same list, and that the cheap fork
+plays like the full one. The 8-future file is an exact prefix of the 64-future file in
+all 1,000 games. Typecheck and lint clean, 433 of 433 tests. Data and report:
+`bench-out/risk-pilot/`.
+
+**Result.**
+
+| | B | G |
+|---|---:|---:|
+| Clears / captures / timeouts of 500 | 348 / 140 / 12 | 494 / 6 / 0 |
+| Labelled states | 7,132 | 5,922 |
+| Simulator steps per state, 8 futures | 294 | 286 |
+| Milliseconds per state, 8 futures | 15.9 | 7.4 |
+| Bytes per state, raw / gzipped | 1,781 / 75 | 1,755 / 76 |
+| 16-step capture risk of the chosen move | 0.73% | 0.05% |
+| Decisions where another move cuts that risk by 25+ points | 0.51% (0.32 to 0.75) | 0.01% (0.00 to 0.03) |
+
+1. **Rejected.** 4.6% (3.4 to 5.8) of B's risky decisions have such a move, not 10%.
+2. **Held.** Eight futures keep 91% (83 to 97) of the reduction that 32 find for B.
+   Stalls keep only 57%, from eight states, so that figure is weak.
+3. **Held.** 0.01% for G: nine such states in 5,922.
+
+**Failures and surprises.**
+
+- Only 40% of B's avoidable risk is in decisions where it took a shorter escape. 38%
+  is in ordinary corridor moves. A model that acts only on escape disagreements would
+  miss most of it.
+- With 32 futures, the best single move removes about 46% of B's 16-step risk. Taking
+  the longest escape instead removes about 11%.
+- The report script crashed on G's rare kinds, where some resamples had nothing to
+  divide by. Fixed; B's figures were not affected.
+
+**Limitations.** Times are wall-clock on a shared machine with five jobs running. The
+16-step windows overlap, so one capture is counted at several decisions, and these
+percentages do not convert to games won. "Successful risky moves" were not sampled
+separately; the source game's outcome is stored instead.
+
+**Decision.** Cost does not limit this dataset. Collect from B; G has almost nothing to
+learn from at this horizon. A sensible size is 1,000 games for each B policy with up
+to 20 decisions of each kind: at most 400,000 states, under two CPU hours and about
+0.7 GB raw. Before collecting or fitting, play full games where B picks its
+move from the eight-future labels themselves. That is the best a model of these labels
+could be expected to do. If it does not beat B by 2 points, stop there.
+
+**Lesson.** Score a label-based choice on futures it did not see. Check where the
+avoidable risk is before deciding which decisions a model may change.
