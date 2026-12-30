@@ -4373,3 +4373,13 @@ benchmark.
 setting per behavior. Keep the old switch as a read-only mapping, and prove
 the mapping with weight hashes from the previous code rather than only unit
 tests.
+
+## 2026-12-29 — Independent learning against fixed ghosts
+
+**Question.** Does the nine-feature learner use ghost and pellet signals, and does training beat a fixed local rule? Predicted at least ten points lost against Classic v1 and v2 without ghost or pellet inputs. After seeing those ablations, predicted a five-point advantage over a new local control before running it.
+
+**Method.** [Review](LEARNING_REVIEW_2026-12-29.md) and [counts](test_history.md#2026-12-29--independent-play-controls). Ran scripts/review-natural.ts on five archived A policies, 100 paired boards, three opponents and two rules versions. The control weights for danger at distances one and two, pellet approach and reversal were −8, −4, +2 and −1. Protocol and raw rows are in bench-out/natural-20261229/. Typecheck, lint and 468 existing tests passed. The control rerun reproduced 12,000 earlier rows.
+
+**Result.** Both ablations cost over 30 points on Classic. The follow-up prediction failed. The learned mean trailed the control by 2.4 points on v1 and 2.2 on v2. Both intervals include zero. Heatmap v1 showed the largest deficit. This panel was reused and the tree dirty.
+
+**Decision and lesson.** Freeze the rule as a baseline and test motion-aware learning on all legal actions. No defaults changed. Removing an input demonstrates dependence on that input. A matched fixed rule tests what fitting its weight contributed.
