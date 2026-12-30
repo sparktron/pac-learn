@@ -2594,3 +2594,66 @@ node node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- escapeFea
 scripts/planner-panel.sh bench-out/confirm-184/eval/depth-ve-31 \
   bench-out/confirm-184/run/depth-31/policy-latest.json verified-endgame 184000000 5000 5
 ```
+
+## 2026-12-29 — Filter losses and the ghost-door pocket (opened panel 184000000–184004999)
+
+Default policies, clears / captures / timeouts per training seed, 5,000 games each, verified-endgame.
+
+| Maze | 31 | 43 | 59 | 71 | 89 | Won / lost |
+|---|---:|---:|---:|---:|---:|---:|
+| Current | 4979/13/8 | 4979/13/8 | 4979/13/8 | 4985/11/4 | 4967/16/17 | |
+| Pocket closed | 4983/17/0 | 4983/17/0 | 4983/17/0 | 4985/15/0 | 4969/31/0 | 111/97 |
+
+Stall delay on the same 25,000 games with the endgame filter, paired against delay 40.
+
+| Delay | Clears / captures / timeouts | Won / lost |
+|---:|---:|---:|
+| 8 | 24,836 / 118 / 46 | 114 / 97 |
+| 15 | 24,813 / 118 / 69 | 78 / 84 |
+| 25 | 24,819 / 121 / 60 | 39 / 39 |
+| 40 (current) | 24,819 / 136 / 45 | |
+
+Verified-endgame variants on the 111 lost games only (66 captures, 45 timeouts). These counts
+ignore new losses, so do not use them to choose a setting.
+
+| Variant | Captures saved | Timeouts saved |
+|---|---:|---:|
+| 8 samples | 6 | 0 |
+| Budget 1000 | 0 | 0 |
+| Depth 24 | 5 | 0 |
+| Depth 24, 8 samples | 11 | 0 |
+| Radius 10 | 0 | 0 |
+| Stall delay 15 | 15 | 31 |
+| Stall delay 80 | 8 | 7 |
+
+Artifacts: `bench-out/filter-losses/` (`door/closed.ts` patches the maze in memory,
+`door/sum.py` prints the paired totals, `trace/loop.ts` counts door loops).
+
+```bash
+source scripts/lib/node22.sh
+node node_modules/vite-node/dist/cli.mjs scripts/filter-loss-trace.ts -- \
+  bench-out/confirm-184/run/default-89/policy-latest.json bench-out/confirm-184/eval/default-ve-89/merged.json
+```
+
+## 2026-12-30 — Default recipe retrained on the closed maze (185000000–185004999)
+
+Clears / captures / timeouts per training seed, 5,000 games each, verified-endgame. The panel
+is now opened.
+
+| Arm | 31 | 43 | 59 | 71 | 89 | Distinct games lost |
+|---|---:|---:|---:|---:|---:|---:|
+| Current | 4980/13/7 | 4980/13/7 | 4980/13/7 | 4975/13/12 | 4968/22/10 | 64 |
+| Old player, closed maze | 4982/18/0 | 4982/18/0 | 4982/18/0 | 4982/18/0 | 4964/36/0 | 59 |
+| Retrained | 4980/20/0 | 4982/18/0 | 4974/26/0 | 4980/20/0 | 4982/18/0 | 47 |
+
+Paired games won / lost: retrained against current 112/97, retrained against old player on
+the closed maze 68/62, old player on the closed maze against current 110/101.
+
+`closed.ts` changes tiles (13,12) and (14,12) in memory, then runs the named script.
+
+```bash
+source scripts/lib/node22.sh
+CLOSED_SCRIPT=overnight-bench node node_modules/vite-node/dist/cli.mjs bench-out/closed-185/closed.ts -- \
+  seed=31 trainingSteps=250000 evalEvery=0 snapshotEvery=0 outDir=bench-out/closed-185/run/31
+bench-out/closed-185/eval.sh retrained 31 0   # arm, training seed, 250-game shard 0-19
+```
