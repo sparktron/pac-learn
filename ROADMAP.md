@@ -56,6 +56,17 @@ This order supersedes the December 15 next steps. Retain the assisted default.
      games (99.60% against 99.56%, +0.04 points, -0.11 to 0.19) with more captures (79
      against 66). Without a filter it clears 98.65%, under the 99.5% target. Browser
      p95 is 0.5 ms for both. Defaults unchanged (journal entry 2026-12-29).
+6. Reduce the losses the play filter still allows.
+   - **Done:** all 45 timeouts in 25,000 games have a ghost circling the two-tile
+     pocket at the ghost-house door of the classic maze. Closing it in memory removes
+     them, but clears stay level (99.61% against 99.56%) and captures do not fall (97
+     against 66). A shorter stall delay does not help (journal entry 2026-12-29).
+   - **Done:** the default recipe retrained on the closed maze, 25,000 new games: 99.59%
+     against 99.53% now, no timeouts, no significant change in clears. Captures probably
+     rise a little (journal entry 2026-12-30).
+   - **Open choice:** close the pocket as a correction of the board, not for a better
+     score. It makes old scores and saved policies incomparable, so it needs a maze
+     version, and `src/mazes/mazes.ts` has other uncommitted edits in the main checkout.
 
 ## 2026-12-15 (later) — Next phase after the planner study
 

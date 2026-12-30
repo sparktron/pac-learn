@@ -5144,3 +5144,136 @@ The 184000000-184004999 panel is now opened.
 
 **Lesson.** Behind a strong play filter, better weights barely show. Gains there have to
 come from the filter itself or from the losses it still allows.
+
+## 2026-12-29 — Why the default player still loses: a ghost trapped at the house door
+
+**Context and hypotheses.** Behind verified-endgame the default clears 99.56% of the
+184000000 panel, with 66 captures and 45 timeouts in 25,000 games. First hypothesis: the
+filter starts looking for the leftover pellets too late (40 steps without a pellet), so a
+shorter delay turns timeouts into clears. Second, after tracing: the timeouts come from the
+maze, so closing the pocket at the ghost-house door removes them.
+
+**Method.** All games here are the opened 184000000-184004999 panel with the five default
+policies, so this is development evidence.
+
+1. The 111 lost games were replayed under eight filter settings.
+2. Stall delays 8, 15, 25 and 40 were compared on all 25,000 games with the cheaper
+   endgame filter.
+3. `scripts/filter-loss-trace.ts` replayed each loss. A second trace counted steps where a
+   released ghost had stayed on tiles (13-14, 11-12) for at least 12 steps in a row.
+4. The 25,000 verified-endgame games were replayed with tiles (13,12) and (14,12) changed in
+   memory from open floor to ghost-house floor. That also removes their two pellets. The
+   policies were not retrained and no tracked file changed.
+
+**Result.**
+
+- *Delay:* no useful effect on full panels. Delay 15 won 78 and lost 84 games against 40.
+- *Trace:* in all 45 timeouts a ghost circled the two-tile pocket above the house door, for
+  94% of all scatter steps (6% in 500 cleared games), almost always the second ghost. Its scatter target
+  is the bottom-right corner, and without reversing it keeps re-entering the pocket. In a
+  game followed step by step, Pac-Man moved back and forth one to three steps from a pellet
+  because the escape-depth rule kept removing the last step.
+- *Pocket closed:*
+
+| Maze | Clears / captures / timeouts | Clear rate |
+|---|---:|---:|
+| Current | 24,889 / 66 / 45 | 99.56% |
+| Pocket closed | 24,903 / 97 / 0 | 99.61% |
+
+Paired differences in points, 95% intervals resampled by game: clears +0.06 (-0.14 to 0.24),
+captures +0.12 (-0.05 to 0.30), timeouts -0.18 (-0.26 to -0.11).
+
+- *Captures:* in hindsight, 50 of 66 could still be escaped 12 steps earlier by a move the
+  filter allowed, 37 of 66 at 8 steps and 23 of 66 at 4.
+
+**Failures and surprises.**
+
+- On lost games only, delay 15 looked excellent: it saved 31 of 45 timeouts. The full panel
+  showed as many new losses. The closed maze shows the same trap: all 111 lost games became
+  clears, and 97 cleared games became captures.
+- Captures did not fall with the timeouts, and may have risen. The policies learned on the
+  maze with the pocket, so this does not show what a player trained on the closed maze does.
+- The policies overlap heavily: the losses are 58 distinct games on the current maze and 50
+  on the closed one.
+
+**Decision.** No default, filter or maze changed. The pocket looks like a mistake in the
+classic maze, since in the arcade game that is the door, but closing it changes the game:
+old scores stop being comparable and saved policies were trained on another board. Before
+deciding, retrain the default recipe on the closed maze and compare on unused games.
+
+**Lesson.** Replaying only the losses makes almost any change look good, because any change
+reshuffles the rare failures. Count new losses on the full panel. And when every failure of
+one kind shares a location, check the board before tuning the player.
+
+## 2026-12-30 — Retraining the default recipe on the closed maze
+
+**Context and hypothesis.** Closing the ghost-door pocket removed every timeout but left the
+clear rate level, with players trained on the maze that has the pocket (entry of 2026-12-29).
+Hypothesis: a player trained on the closed maze clears more games there than the current
+player does on the current maze.
+
+**Arms.** Default recipe, training seeds 31, 43, 59, 71 and 89, 250,000 steps, all behind
+verified-endgame. The closed maze exists in memory only.
+
+- *Current:* the default policies on the current maze.
+- *Old player, closed maze:* the same policies with the pocket closed.
+- *Retrained:* new policies trained and played with the pocket closed.
+
+**Games.** 5,000 new games from 185000000, the same for every policy and arm (75,000 in
+total). The panel is retired after this.
+
+**Rule, written before training or any of these games ran.** Intervals are 95%, paired by
+training seed and game, resampled by game.
+
+1. *Better:* retrained minus current has a clear-rate lower bound above zero. Recommend the
+   closed maze on results.
+2. *Safe correction:* otherwise, that lower bound is above -0.25 points and timeouts fall.
+   The closed maze can then be justified only as a correction of the board.
+3. If neither holds, leave the maze alone.
+
+Retrained minus old player, both on the closed maze, says whether retraining matters. The
+maze itself changes only if the user decides so.
+
+**Validation.** All five runs passed `check-run.ts` at 250,000 steps. Run and evaluation
+manifests carry the closed maze's fingerprint, which differs from the current maze's. Every
+arm holds the same 5,000 games per policy. Artifacts: `bench-out/closed-185/` (run, eval,
+`closed.ts`, `sum.py`, `pooled.py`, report-closed.md).
+
+**Result,** 25,000 games per arm:
+
+| Arm | Clears / captures / timeouts | Clear rate |
+|---|---:|---:|
+| Current | 24,883 / 74 / 43 | 99.53% |
+| Old player, closed maze | 24,892 / 108 / 0 | 99.57% |
+| Retrained | 24,898 / 102 / 0 | 99.59% |
+
+Paired differences in points:
+
+| Comparison | Clears | Captures | Timeouts |
+|---|---:|---:|---:|
+| Retrained - current | +0.06 (-0.12 to 0.24) | +0.11 (-0.06 to 0.29) | -0.17 (-0.26 to -0.10) |
+| Retrained - old player, closed | +0.02 (-0.08 to 0.12) | -0.02 (-0.12 to 0.08) | 0 |
+| Old player, closed - current | +0.04 (-0.15 to 0.22) | +0.14 (-0.04 to 0.31) | -0.17 (-0.26 to -0.10) |
+
+**Rule.** 1 fails: the lower bound is below zero. 2 passes: the lower bound is above -0.25
+and there are no timeouts.
+
+**Failures and surprises.**
+
+- Captures rose on this panel and on the 184000000 one. Pooled, for the same policies on
+  50,000 games per maze, that is +0.13 points (0.01 to 0.25). This pooling was chosen after
+  seeing both results, so treat it as a sign, not a confirmation. A likely reason, not
+  tested: a ghost stuck at the door is out of play, and closing the pocket frees it.
+- Retraining made no measurable difference, so the old policies carry over in strength.
+- The five retrained policies play only three different ways, the current ones four.
+- The games took 86 minutes with 16 jobs, not the 15 to 45 estimated.
+
+**Limitations.** Intervals resample games, not training runs. Only the classic maze with two
+ghosts was tested.
+
+**Decision.** The hypothesis is not supported: no gain in clears. The closed maze is
+justified only as a correction of the board, which is the user's choice. The maze, defaults
+and filter are unchanged. The 185000000-185004999 panel is now opened.
+
+**Lesson.** Removing a whole class of failure need not raise the score. The trapped ghost
+cost a few timeouts but probably also prevented some captures.
