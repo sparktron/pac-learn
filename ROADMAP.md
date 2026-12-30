@@ -1,5 +1,13 @@
 # Development Roadmap — Training Quality
 
+## 2026-12-29 — Independent play against ghosts
+
+[Learning review](LEARNING_REVIEW_2026-12-29.md). Keep the assisted reference.
+First compare all-legal reward-only learning against frozen A and the fixed
+local avoidance rule under strict v2. Test heading, local geometry and timer
+inputs before adding offline risk supervision. Confirm on unused games before
+changing defaults or training adaptive ghosts.
+
 ## 2026-12-17 — Learn when to accept a shorter escape route
 
 See the [review and implementation plan](ML_REVIEW_2026-12-17.md) for

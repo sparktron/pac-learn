@@ -2361,3 +2361,26 @@ for s in 31 43 59 71 89; do
 done
 scripts/planner-panel.sh "$O/bundled-none" policies/linear-endgame-seed31.json none 153000000 1000 2
 ```
+
+## 2026-12-29 — Independent play controls
+
+Current main checkout e7f8755 with local changes. Arm A from the observation-reuse worktree, 250k steps, training seeds 31/43/59/71/89. All legal moves, no escape inputs. Same 100 development seeds starting at 153000000 and tie seed XOR 0xE0A1. Cells are clears/captures/timeouts. First four columns of results count 500 plays each. The deterministic local rule with seeded ties runs once per board (100). Pellet-only repeats the same rule across all five members.
+
+| Opponent and rules | Learned | Ghost weights zero | Pellet only | Both pellet terms zero | Fixed local |
+|---|---|---|---|---|---|
+| Classic v1 | 163/337/0 | 0/500/0 | 0/500/0 | 3/496/1 | 35/65/0 |
+| Classic v2 | 169/331/0 | 0/500/0 | 0/500/0 | 0/493/7 | 36/64/0 |
+| Heatmap v1 | 357/143/0 | 15/485/0 | 15/485/0 | 3/59/438 | 80/20/0 |
+| Heatmap v2 | 399/101/0 | 20/480/0 | 20/480/0 | 9/59/432 | 82/18/0 |
+| Hybrid v1 | 163/337/0 | 0/500/0 | 0/500/0 | 0/493/7 | 37/63/0 |
+| Hybrid v2 | 183/317/0 | 0/500/0 | 0/500/0 | 0/477/23 | 37/63/0 |
+
+Classic learned clears by training seed were 29/35/35/29/35 under v1 and 30/36/36/31/36 under v2. Learned minus local differences by opponent (v1, v2) in points with paired 95% intervals were Classic −2.4 [−6.2, 1.4], −2.2 [−7.6, 3.0], Heatmap −8.6 [−12.6, −4.8], −2.2 [−5.6, 1.2], Hybrid −4.4 [−9.0, 0.4], −0.4 [−5.0, 4.4]. Average the five learned indicators per seed and subtract the local indicator. Resample 100 seed differences with replacement 10,000 times using Python random.Random(29).choices per comparison. Take ranks 250 and 9750 of their sums.
+
+Run on Node 22.23.5 from the main checkout with the local archives available.
+
+```bash
+node_modules/.bin/vite-node scripts/review-natural.ts -- .claude/worktrees/observation-reuse/bench-out/arms-2b/250k
+```
+
+Local evidence under `bench-out/natural-20261229/` includes protocol.txt, rows.jsonl (first 12,000), controls.jsonl (repeat plus 600 local controls), summary.txt and full.log. The repeat matched every original row. Count those games once.
