@@ -8,6 +8,25 @@ shared development panel. Next test heading, local geometry and timer
 inputs before adding offline risk supervision. Confirm on unused games before
 changing defaults or training adaptive ghosts.
 
+## 2026-12-23 — Full-board survival and adaptive opponents
+
+[Core review and ordered implementation plan](CORE_REVIEW_2026-12-23.md).
+Keep the assisted reference. Measure progress on full boards against fixed opponents.
+
+1. Phase 1 complete. Policy loads check maze fingerprints and rules version.
+   Run reuse verifies the resolved recipe, and exact resume uses the
+   policy-schema branch's training state. Observation reuse remains a
+   separate performance change.
+2. Phase 2 complete. Board edits apply between episodes and telemetry shows
+   effective filters and clipping. Strict v2 resolves pickup and contact
+   before clear and timeout, and retains frightened timers through the tick.
+   Legacy replay parity and strict planner scoring were checked separately.
+3. Compare all-legal Pac policies on matched step-based exploration schedules.
+   Test short-horizon danger and progress at junctions before more reward sweeps.
+4. Train optional ghosts against frozen Pac checkpoints. Track captures and
+   timeouts separately. Then alternate training against archived opponents
+   with a frozen cross-play evaluation and retention checks.
+
 ## 2026-12-17 — Learn when to accept a shorter escape route
 
 See the [review and implementation plan](ML_REVIEW_2026-12-17.md) for

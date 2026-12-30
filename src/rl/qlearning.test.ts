@@ -166,7 +166,33 @@ describe('qlearning', () => {
     expect(agent.q.get(key)).toEqual(new Float32Array([1, 2, 3, 4]));
   });
 
-  test('load discards Q-table when policy key version differs', () => {
+  test('rejected loads preserve live values, visit counts, hyperparameters and ghost count', () => {
+    const agent = new QLearningAgent({ alpha: 1, gamma: 1, epsilon: 0, epsilonDecay: 1, epsilonMin: 0 });
+    agent.setTrainedNumGhosts(2);
+    agent.update(obs, toAction(0), 13, obs, true);
+    const original = agent.serialize('classic', 2);
+    const key = observationKeyToString(observationKey(obs));
+    for (const bad of [
+      { observationKeyVersion: 1 }, { numGhostsEncoded: 3 }, { hyper: { ...agent.hyper, nStep: 0 } },
+      { qTable: { [key]: [1, 2, 3] } }, { qTable: { [key]: [1, 2, 3, 1e80] } },
+      { qTable: { [key + 'x']: [1, 2, 3, 4] } }, { qTable: { [key.replace(':0:', ':16:')]: [1, 2, 3, 4] } },
+      { visitTable: { [key]: [0, 0, 0, -1] } },
+    ]) {
+      expect(agent.load({ ...original, hyper: { ...agent.hyper, alpha: 0.25 }, ...bad }, 2)).toBe(false);
+      expect(agent.serialize('classic', 2)).toEqual({ ...original, timestamp: expect.any(String) });
+      expect(agent.trainedNumGhosts).toBe(2);
+    }
+  });
+
+  test('successful loads discard n-step returns from the previous policy', () => {
+    const agent = new QLearningAgent({ alpha: 1, gamma: 1, epsilon: 0, epsilonDecay: 1, epsilonMin: 0, nStep: 2 });
+    agent.update(obs, toAction(0), 99, obs, false);
+    expect(agent.load(agent.serialize('classic', 2))).toBe(true);
+    agent.update(obs, toAction(1), 1, obs, true);
+    expect([...agent.visits.get(observationKey(obs))!]).toEqual([0, 1, 0, 0]);
+  });
+
+  test('rejects a policy with an old key version', () => {
     const agent = new QLearningAgent({ alpha: 0.5, gamma: 1, epsilon: 0, epsilonDecay: 1, epsilonMin: 0 });
     const loaded = agent.load({
       algorithm: 'qlearning',
@@ -256,7 +282,7 @@ describe('qlearning', () => {
   });
 
   // H9 regression
-  test('load discards Q-table when numGhosts mismatches', () => {
+  test('rejects a ghost count mismatch', () => {
     const agent = new QLearningAgent({ alpha: 0.2, gamma: 0.99, epsilon: 0.5, epsilonDecay: 0.999, epsilonMin: 0.05 });
     const key = observationKey(obs);
     const loaded = agent.load(

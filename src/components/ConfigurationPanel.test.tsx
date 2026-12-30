@@ -21,6 +21,8 @@ const makeProps = (over: Partial<ConfigurationPanelProps> = {}): ConfigurationPa
   changeAlgorithm: vi.fn(),
   params: createDefaultEnv().params,
   setParams: vi.fn(),
+  changeMaze: vi.fn(),
+  changeRulesVersion: vi.fn(),
   changeNumGhosts: vi.fn(),
   ghostAIType: 'classic',
   setGhostAIType: vi.fn(),

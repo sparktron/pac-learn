@@ -1,18 +1,20 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type EnvParams } from './env/environment';
-import { supportsRouteGuard } from './env/escapeRoutes';
+import { ENV_RULES_VERSION, isRulesVersion, type RulesVersion } from './env/rulesVersion';
 import { useGameEnv } from './hooks/useGameEnv';
 import { useTrainingLoop } from './hooks/useTrainingLoop';
 import { directionToAction, type Action } from './engine/types';
 import { FrozenLookaheadPlayer, incompatibleLookahead } from './rl/frozenPlayer';
 import { SeededRng } from './engine/prng';
 import { CanvasRenderer } from './render/canvasRenderer';
+import { MAZES, policyMazeProblem } from './mazes/mazes';
 import { QLearningAgent, type SerializedPolicy } from './rl/qlearning';
-import { LinearQLearningAgent, type SerializedLinearPolicy } from './rl/linearQlearning';
+import { LinearQLearningAgent } from './rl/linearQlearning';
+import { buildLinearAgent, type PolicyEnvParams } from './rl/policySchema';
 import { LINEAR_HYPER_DEFAULTS, TABULAR_HYPER_DEFAULTS } from './rl/hyperDefaults';
-import { policyActions, TrainingController } from './rl/trainingController';
+import { effectiveActions, policyActions, requestedActions, TrainingController, trainingTdClip } from './rl/trainingController';
 import { DEFAULT_TRAINING_PRESET } from './rl/trainingPreset';
-import { describeActionSets } from './rl/actionSets';
+import { describeActionSets, type ActionSets } from './rl/actionSets';
 import type { GhostAIType } from './ghosts/ghostAi';
 import { safeNum, safeLocalGet, safeLocalSet } from './uiHelpers';
 import { TelemetryPanel } from './components/TelemetryPanel';
@@ -49,6 +51,13 @@ const CnnTrainerSmokePanel = lazy(async () => {
 // presets in rl/rewardPresets.ts (D5.11). The Toggle/Field controls + the three
 // panels now live under components/ (A5 slices 4a–4c).
 
+const PRESET_ACTIONS: ActionSets = { train: DEFAULT_TRAINING_PRESET.trainActions, play: DEFAULT_TRAINING_PRESET.playActions };
+
+/** A fresh agent on the default features. Policy files build their own. */
+const createAgent = (algorithm: Algorithm): LinearQLearningAgent | QLearningAgent => (algorithm === 'linear'
+  ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, PRESET_ACTIONS)
+  : new QLearningAgent(TABULAR_HYPER_DEFAULTS));
+
 // ── Main App ───────────────────────────────────────────────
 
 export default function App(): JSX.Element {
@@ -57,10 +66,9 @@ export default function App(): JSX.Element {
   const [showCnnTrainerSmoke, setShowCnnTrainerSmoke] = useState(
     () => new URLSearchParams(window.location.search).has('cnnTrainerSmoke'),
   );
-  // Slice 1 (A5): env + editable params + live-apply now live in useGameEnv.
-  const { env, params, setParams, rewardPreset, setRewardPreset } = useGameEnv();
+  const { env, params, setParams, applyEpisodeParams, hasPendingParams, rewardPreset, setRewardPreset } = useGameEnv();
   // D7.8: the algorithm selector chooses which agent backs training. Switching
-  // rebuilds the agent (and trainer) — handled via changeAlgorithm so the old
+  // replaces the agent (and trainer) — handled via changeAlgorithm so the old
   // training loop is stopped first.
   const [algorithm, setAlgorithm] = useState<Algorithm>(
     () => {
@@ -68,16 +76,14 @@ export default function App(): JSX.Element {
       return saved === 'linear' || saved === 'tabular' ? saved : DEFAULT_TRAINING_PRESET.algorithm;
     },
   );
-  const agent = useMemo(
-    () => (algorithm === 'linear'
-      ? new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, { train: DEFAULT_TRAINING_PRESET.trainActions, play: DEFAULT_TRAINING_PRESET.playActions })
-      : new QLearningAgent(TABULAR_HYPER_DEFAULTS)),
-    [algorithm],
-  );
+  // State, not a memo: loading a linear policy replaces the agent with one
+  // shaped by the file's feature schema.
+  const [agent, setAgent] = useState(() => createAgent(algorithm));
+  const policyLoadRequest = useRef(0);
   const [initialEpsilon, setInitialEpsilon] = useState(agent.hyper.epsilon);
   const [tuningSlots, setTuningSlots] = useState(() => readTuningSlots(safeLocalGet(TUNING_STORAGE_KEY)));
   const [tuningStatus, setTuningStatus] = useState('');
-  const trainer = useMemo(() => new TrainingController(env, agent), [env, agent]);
+  const trainer = useMemo(() => new TrainingController(env, agent, applyEpisodeParams), [env, agent, applyEpisodeParams]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // N10: hold a ref to the maze body so fullscreen doesn't depend on a
@@ -147,12 +153,6 @@ export default function App(): JSX.Element {
     rendererRef.current.renderer.draw(env, viewMode === 'heatmap', qOverlay);
   }, [env, tick, viewMode, qOverlay]);
 
-  // N6: live-apply of params now lives in useGameEnv (env.setParams without a
-  // reset). The *structural* reset below fires only when a structural field
-  // changes (mazeId / numGhosts / seed) — those genuinely require a fresh env.
-  // Training is paused across the reset so a Q-update can't bridge the boundary
-  // (its obs is pre-reset and its nextObs is post-reset → garbage Q-values).
-
   // Keep env.heatmapEnabled in sync with the UI overlay so N2's fast-path
   // (skip heatmap decay when nobody consumes it) doesn't freeze the
   // heatmap view at startup zeros when all ghosts are classic.
@@ -167,14 +167,15 @@ export default function App(): JSX.Element {
     renderEveryNSteps, setRenderEveryNSteps,
   } = useTrainingLoop({
     env, agent, trainer, seed,
-    numGhosts: params.numGhosts, mazeId: params.mazeId, requestRender,
+    numGhosts: params.numGhosts, mazeId: params.mazeId, rulesVersion: params.rulesVersion, requestRender,
   });
 
-  const incompatibilities = incompatibleLookahead(params);
+  const activeParams = env.params;
+  const incompatibilities = incompatibleLookahead(activeParams);
   const lookaheadCompatible = incompatibilities.length === 0;
-  const routeStatus = agent instanceof LinearQLearningAgent && (agent.trainActions !== 'none' || agent.playActions !== 'none')
-    ? (supportsRouteGuard(params) ? ` · Route guard active (${describeActionSets({ train: agent.trainActions, play: agent.playActions })})` : ' · Route guard off for these settings')
-    : '';
+  const configuredActions = requestedActions(agent);
+  const activeActions = { train: effectiveActions(env, agent, 'train'), play: effectiveActions(env, agent, 'play') };
+  const actionSummary = `Requested ${describeActionSets(configuredActions)} · Effective ${describeActionSets(activeActions)} · TD clip ${trainingTdClip(agent)}`;
   const changeMode = (next: typeof mode) => {
     if (next === mode) return;
     stopTraining();
@@ -192,12 +193,20 @@ export default function App(): JSX.Element {
     const frozen = mode === 'lookahead'
       ? new FrozenLookaheadPlayer(seed ^ 0xE0A1, crypto.getRandomValues(new Uint32Array(1))[0])
       : null;
-    // A resumed compatible watch starts on a fresh validated board.
-    if (frozen) env.reset(seed);
+    let startLookahead = frozen !== null;
     let episodeCounter = 0;
     let active = true;
     const id = setInterval(() => {
       if (!active || trainer.isRunning) return;
+      if (startLookahead) {
+        startLookahead = false;
+        trainer.startEpisode(seed);
+        if (incompatibleLookahead(env.params).length) {
+          active = false;
+          requestRender();
+          return;
+        }
+      }
       let action: Action;
       if (frozen) {
         const start = performance.now();
@@ -215,17 +224,18 @@ export default function App(): JSX.Element {
       const result = env.step(action);
       if (result.done) {
         // The next game starts immediately. Keep the previous outcome visible.
-        const { captured, pelletsLeft, step } = result.info;
-        const outcome = captured ? 'Captured' : pelletsLeft === 0 ? 'Board cleared' : 'Time limit';
+        const { pelletsLeft, step } = result.info;
+        const outcome = result.outcome === 'capture' ? 'Captured' : result.outcome === 'clear' ? 'Board cleared' : 'Time limit';
         setLastWatch(` · Last game: ${outcome} in ${step} moves (${pelletsLeft} left)`);
         // Re-seed each episode so a death doesn't replay the identical run.
         episodeCounter += 1;
-        env.reset((seed * 1000 + episodeCounter) >>> 0);
+        trainer.startEpisode((seed * 1000 + episodeCounter) >>> 0);
+        if (frozen && incompatibleLookahead(env.params).length) active = false;
       }
       setTick((t) => t + 1);
     }, 120);
     return () => { active = false; clearInterval(id); };
-  }, [mode, isTraining, env, agent, trainer, seed, lookaheadCompatible]);
+  }, [mode, isTraining, env, agent, trainer, seed, lookaheadCompatible, requestRender]);
 
   // Human keyboard
   const humanEpisodeRef = useRef(0);
@@ -249,13 +259,21 @@ export default function App(): JSX.Element {
         // (mirrors AI-watch). Previously reset(seed) made every post-death
         // episode a Groundhog-Day repeat.
         humanEpisodeRef.current += 1;
-        env.reset((seed * 1000 + humanEpisodeRef.current) >>> 0);
+        trainer.startEpisode((seed * 1000 + humanEpisodeRef.current) >>> 0);
       }
       setTick((t) => t + 1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [env, mode, seed, isTraining, trainer]);
+
+  const clearPolicy = (): void => {
+    haltAndResetStats();
+    setLastWatch('');
+    agent.reset();
+    agent.setHyperparameter('epsilon', initialEpsilon);
+    setGreedyEval(null);
+  };
 
   // N7: when the user types a new numGhosts, refuse the change if it would
   // contradict the Q-table's pinned trained-with value. This is what kept
@@ -271,23 +289,31 @@ export default function App(): JSX.Element {
         `with the wrong ghost count and won't reload cleanly).\n\nReset Q-table and continue?`,
       );
       if (!ok) return;
-      haltAndResetStats();
-      setLastWatch('');
-      agent.reset();
-      agent.setHyperparameter('epsilon', initialEpsilon);
+      clearPolicy();
     }
     setParams((p) => ({ ...p, numGhosts: next }));
   };
 
-  // D7.8: switching algorithm rebuilds agent + trainer (useMemo). Stop the
+  // The observation features must match the agent that reads them. Apply them to
+  // the env now as well: the Q-value overlay observes during the next render,
+  // before the params effect runs.
+  const applyFeatures = (features: Pick<PolicyEnvParams, 'corridorExitFeature' | 'escapeFeatures'>): void => {
+    env.setParams(features);
+    setParams((p) => ({ ...p, ...features }));
+  };
+
+  // D7.8: switching algorithm replaces agent + trainer. Stop the
   // current loop and clear stats FIRST so the old trainer's rAF loop can't keep
   // stepping the shared env against a now-stale agent.
   const changeAlgorithm = (next: Algorithm): void => {
     if (next === algorithm) return;
+    policyLoadRequest.current += 1;
     haltAndResetStats();
     setLastWatch('');
     setInitialEpsilon((next === 'linear' ? LINEAR_HYPER_DEFAULTS : TABULAR_HYPER_DEFAULTS).epsilon);
+    applyFeatures({ corridorExitFeature: false, escapeFeatures: false });
     setAlgorithm(next);
+    setAgent(createAgent(next));
   };
 
   // D7.9: trigger a JSON download and immediately revoke the object URL so
@@ -304,7 +330,7 @@ export default function App(): JSX.Element {
   const savePolicy = (): void => {
     // serialize() prefers agent.trainedNumGhosts when set, so the fallback
     // arg only matters for a fresh-never-trained save. Works for both agents.
-    downloadJson(`policy-${Date.now()}.json`, agent.serialize(params.mazeId, params.numGhosts));
+    downloadJson(`policy-${Date.now()}.json`, agent.serialize(env.params.mazeId, env.params.numGhosts, env.params.rulesVersion));
   };
 
   const saveParams = (): void => {
@@ -341,8 +367,6 @@ export default function App(): JSX.Element {
   };
 
   // Topbar Reset: halt training + stats, reseed env/trainer, repaint (N18).
-  // resetQ does the same plus an agent wipe (kept inline to preserve its
-  // halt → agent.reset → env.reset order exactly).
   const resetEnv = (): void => {
     haltAndResetStats();
     setLastWatch('');
@@ -353,62 +377,87 @@ export default function App(): JSX.Element {
   };
 
   const resetQ = (): void => {
-    haltAndResetStats();
-    setLastWatch('');
-    agent.reset();
-    agent.setHyperparameter('epsilon', initialEpsilon);
+    clearPolicy();
     trainer.startEpisode(seed);
-    setGreedyEval(null);
     requestRender();
+  };
+
+  const changeMaze = (mazeId: string): void => {
+    if (mazeId === params.mazeId) return;
+    if (agent.trainedNumGhosts !== null) {
+      // eslint-disable-next-line no-alert
+      if (!window.confirm('Changing the maze requires resetting the current policy. Reset and continue?')) return;
+      clearPolicy();
+    }
+    setParams((p) => ({ ...p, mazeId }));
+  };
+
+  const changeRulesVersion = (rulesVersion: RulesVersion): void => {
+    if (rulesVersion === (params.rulesVersion ?? ENV_RULES_VERSION)) return;
+    if (agent.trainedNumGhosts !== null) {
+      // eslint-disable-next-line no-alert
+      if (!window.confirm('Changing the rules requires resetting the current policy. Reset and continue?')) return;
+      clearPolicy();
+    }
+    setParams(p => ({ ...p, rulesVersion }));
   };
 
   // Load a policy file. D7.2: a malformed or non-policy file must surface a clear
   // error, not an unhandled rejection. D7.8: the format depends on the active
   // algorithm — detect a mismatch up front rather than silently no-op'ing.
   const loadPolicy = async (file: File): Promise<void> => {
+    const request = ++policyLoadRequest.current;
     try {
-      const parsed = JSON.parse(await file.text());
+      const source = await file.text();
+      if (request !== policyLoadRequest.current) return;
+      const parsed = JSON.parse(source);
       if (!parsed || typeof parsed !== 'object') throw new Error('Not a JSON object.');
-      let loaded = false;
-      let policyNumGhosts: number;
+      let structure: Pick<EnvParams, 'mazeId' | 'numGhosts' | 'rulesVersion'>;
       if (agent instanceof LinearQLearningAgent) {
         if (parsed.algorithm !== 'linear-qlearning' || !('weights' in parsed)) {
           throw new Error('Not a linear policy. Switch Algorithm to "Tabular Q" to load a Q-table policy.');
         }
-        const policy = parsed as SerializedLinearPolicy;
-        policyNumGhosts = policy.numGhostsEncoded;
-        if (!Number.isInteger(policyNumGhosts) || policyNumGhosts < 0) {
-          throw new Error('Policy has an invalid numGhostsEncoded value.');
-        }
-        // Validate against the policy's own environment contract. Once accepted,
-        // synchronize the UI/env below; passing the old UI count here would make
-        // load() discard the policy before the structural reset could occur.
-        loaded = agent.load(policy, policyNumGhosts);
+        // Throws with the reason before anything changes. The new agent keeps
+        // the current exploration settings; Reset Q restores the preset's action
+        // sets but keeps the file's features, which the env still computes.
+        const loaded = buildLinearAgent(parsed, { hyper: agent.hyper, defaultActions: PRESET_ACTIONS });
+        const { mazeId, numGhosts, ...features } = loaded.envParams;
+        structure = { mazeId, numGhosts, rulesVersion: loaded.schema.rulesVersion };
+        applyFeatures(features);
+        setAgent(loaded.agent);
       } else {
         if (!('qTable' in parsed) || !('observationKeyVersion' in parsed)) {
           throw new Error('Not a Q-table policy. Switch Algorithm to "Linear FA" to load a linear policy.');
         }
         const policy = parsed as SerializedPolicy;
-        policyNumGhosts = policy.numGhostsEncoded;
-        if (!Number.isInteger(policyNumGhosts) || policyNumGhosts < 0) {
+        const numGhosts = policy.numGhostsEncoded;
+        if (!Number.isInteger(numGhosts) || numGhosts < 0) {
           throw new Error('Policy has an invalid numGhostsEncoded value.');
         }
-        loaded = agent.load(policy, policyNumGhosts);
+        if (!MAZES.some((maze) => maze.id === policy.mazeId)) {
+          throw new Error(`Maze "${policy.mazeId}" is not a known maze.`);
+        }
+        const mazeProblem = policyMazeProblem(policy);
+        if (mazeProblem) throw new Error(mazeProblem);
+        const rulesVersion = policy.rulesVersion === undefined ? ENV_RULES_VERSION : policy.rulesVersion;
+        if (!isRulesVersion(rulesVersion)) throw new Error('Policy uses an unsupported rules version.');
+        if (!agent.load(policy, numGhosts, false, rulesVersion)) throw new Error('Policy is incompatible with this agent version.');
+        structure = { mazeId: policy.mazeId, numGhosts, rulesVersion };
       }
-      if (!loaded) throw new Error('Policy is incompatible with this agent version.');
 
       haltAndResetStats();
       setLastWatch('');
       setGreedyEval(null);
-      if (policyNumGhosts !== params.numGhosts) {
-        setParams((p) => ({ ...p, numGhosts: policyNumGhosts }));
-      } else {
-        // When the count changes the structural effect starts the new board.
-        // Otherwise discard any partial game played with the old weights.
+      if (structure.numGhosts === env.params.numGhosts && structure.mazeId === env.params.mazeId
+        && structure.rulesVersion === (env.params.rulesVersion ?? ENV_RULES_VERSION)) {
         trainer.startEpisode(seed);
+      } else {
+        // The structural effect starts the board after applying the new parameters.
+        setParams((p) => ({ ...p, ...structure }));
       }
       requestRender();
     } catch (err) {
+      if (request !== policyLoadRequest.current) return;
       // eslint-disable-next-line no-alert
       window.alert(`Failed to load policy: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -421,6 +470,7 @@ export default function App(): JSX.Element {
       const arr = p.ghostPersonalities.slice();
       while (arr.length <= i) arr.push(undefined); // keep dense up to i
       arr[i] = value === 'auto' ? undefined : Number(value);
+      while (arr.length && arr[arr.length - 1] === undefined) arr.pop();
       return { ...p, ghostPersonalities: arr };
     });
   };
@@ -430,9 +480,9 @@ export default function App(): JSX.Element {
     setParams((p) => ({ ...p, reward: { ...p.reward, [key]: safeNum(rawValue, p.reward[key]) } }));
   };
 
-  const watchStatus = isTraining ? 'Training active learner' + routeStatus
+  const watchStatus = isTraining ? 'Training active learner'
     : mode === 'human' ? 'Human play'
-    : mode === 'ai' ? 'Watching active learner' + routeStatus + lastWatch
+    : mode === 'ai' ? 'Watching active learner' + lastWatch
     : lookaheadCompatible ? 'Frozen seed-7 lookahead player' + lastWatch
     : 'Lookahead paused: restore validated settings (' + incompatibilities.join(', ') + ')';
 
@@ -445,15 +495,13 @@ export default function App(): JSX.Element {
   const episodeCount = scores.length;
   const avgScore     = episodeCount > 0 ? scores.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, scores.length) : 0;
   // Spread on a long array (>~125k) throws RangeError, so reduce.
-  // N12: `scores` is mutated in place by the trainer so the array reference
-  // never changes — only `.length` actually moves. Drop `scores` from deps
-  // (it was misleading), keep `scores.length` as the real change signal.
+  // Scores append in place. The trainer and segment cover same-length replacements.
   const bestScore    = useMemo(() => {
     let mx = -Infinity;
     for (const v of scores) if (v > mx) mx = v;
     return episodeCount > 0 && Number.isFinite(mx) ? mx : 0;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scores.length, episodeCount]);
+  }, [episodeCount, trainer, trainer.statsSegment]);
   const curEpsilon   = agent.hyper.epsilon;
   const pacman       = env.getPacmen()[0];
   // A1: ghost AI alternates scatter (flee to corners) / chase (hunt Pac). Read
@@ -494,7 +542,7 @@ export default function App(): JSX.Element {
 
         {/* ── Col 1: Maze ──────────────────────────────── */}
         <EnvironmentPanel
-          playerLabel={isTraining ? 'Training active learner' + routeStatus : mode === 'lookahead' ? (lookaheadCompatible ? 'Frozen seed-7 lookahead' : 'Lookahead paused — incompatible settings') : mode === 'ai' ? 'Watching active learner' + routeStatus : 'Human play'}
+          playerLabel={isTraining ? 'Training active learner' : mode === 'lookahead' ? (lookaheadCompatible ? 'Frozen seed-7 lookahead' : 'Lookahead paused — incompatible settings') : mode === 'ai' ? 'Watching active learner' : 'Human play'}
           canvasRef={canvasRef}
           mazeBodyRef={mazeBodyRef}
           env={env}
@@ -502,8 +550,8 @@ export default function App(): JSX.Element {
           setViewMode={setViewMode}
           episodeCount={episodeCount}
           scatterPhase={scatterPhase}
-          numGhosts={params.numGhosts}
-          maxEpisodeSteps={params.maxEpisodeSteps}
+          numGhosts={activeParams.numGhosts}
+          maxEpisodeSteps={activeParams.maxEpisodeSteps}
           pacScore={pacman?.score ?? 0}
           ghostsEatenCombo={pacman?.ghostsEatenCombo ?? 0}
         />
@@ -527,6 +575,8 @@ export default function App(): JSX.Element {
           changeAlgorithm={changeAlgorithm}
           params={params}
           setParams={setParams}
+          changeMaze={changeMaze}
+          changeRulesVersion={changeRulesVersion}
           changeNumGhosts={changeNumGhosts}
           ghostAIType={params.ghostAIType}
           setGhostAIType={setGhostAIType}
@@ -557,11 +607,15 @@ export default function App(): JSX.Element {
           epsilons={epsilons}
           curEpsilon={curEpsilon}
           trainingWins={trainer.stats.episodeWins}
-          greedyEval={greedyEval?.trainer === trainer && greedyEval.params === params ? greedyEval : null}
+          statsSegment={trainer.statsSegment}
+          activeParams={activeParams}
+          actionSummary={actionSummary}
+          hasPendingParams={hasPendingParams}
+          greedyEval={greedyEval?.trainer === trainer && greedyEval.params === activeParams ? greedyEval : null}
           onEvaluate={() => {
             const games = 50;
             const result = trainer.evaluate(games);
-            setGreedyEval({ trainer, params, captures: result.captures, timeouts: result.timeouts, wins: Math.round(result.winRate * games), games, episode: episodeCount });
+            setGreedyEval({ trainer, params: activeParams, captures: result.captures, timeouts: result.timeouts, wins: Math.round(result.winRate * games), games, episode: episodeCount });
           }}
           timeRange={timeRange}
           setTimeRange={setTimeRange}

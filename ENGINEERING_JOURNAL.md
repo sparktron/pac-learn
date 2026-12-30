@@ -4374,6 +4374,108 @@ setting per behavior. Keep the old switch as a read-only mapping, and prove
 the mapping with weight hashes from the previous code rather than only unit
 tests.
 
+## 2026-12-23 — Reachability, transition integrity and policy loading
+
+**Hypothesis.** Every default-size maze passing validation should let Pac reach each collectible. A transition retained across later steps, a planner branch and a rejected load should leave earlier state intact.
+
+**Evidence and changes.** On master `e7f8755`, flood-filling the actual Pac movement graph from spawn exposed three inaccessible pellets on #102 and eight on #104. Validation treated the pen as passable. Inserting it had cut passages. I shared pen detection with runtime, included wraps and opened the pen perimeter only where needed. The same default-size probe over seeds 1000–1999 found 181 affected boards before and zero after. All nine shipped boards cleared using the nearest-pellet direction without ghosts. Existing layouts #102 and #104 now require new baselines.
+
+Seven new mechanics tests initially failed, including both tunnel axes, skipped stacked contact, moving observation coordinates and shared fork counters. Another five tests reproduced same-tick respawn capture, destructive import, pending return leakage, malformed linear n-step acceptance and mixed-policy merge. See `src/env/{environment,fork}.test.ts`, `src/mazes/mazes.test.ts` and the three affected learner and merge suites. I kept the documented last-pellet priority and replaced its empty-board test with an actual contested final move.
+
+**Experiment integrity.** A two-step bad-input run accepted an unused ghost option, mislabeled the reward preset and accepted equivalent 32-bit seed panels. See `bench-out/review-20261223/invalid-before/`. The bench now rejects those cases and validates before replacing the manifest and CSVs. Ten invalid CLI probes exited before creating output. A two-worker tabular run, two episodes each, merged to 69 states and reloaded for 100 steps. An initial lint run scanned a nested worktree and reported 257 parser errors. I excluded nested checkouts. A TypeScript check caught an ES2022 helper in this ES2020 target and I replaced it.
+
+**Validation and decision.** Node 22.23.5, 396 tests across 36 files, lint, typecheck and build passed. The optional CNN chunk exceeds Vite’s size threshold. Retain the repairs. The next rules change needs a versioned outcome and replay comparison.
+
+**Lesson.** Validate a level with the player’s legal moves. The old test could pass without observing a win, and an old UI import fixture could pass with an empty table.
+
+## 2026-12-23 — Separate planner survival, learned progress and opponent adaptation
+
+**Hypothesis.** If the planner alone solves Classic, a uniform ranking should still clear reliably. If the bundled ranking works independently, disabling assistance should retain most wins.
+
+**Method.** [Test history](test_history.md#2026-12-23--opponent-replays-and-mechanics) records the 3,600 development outcomes, per-seed results and reproduction commands. I crossed zero and trained seed-31 weights with all legal moves and verified endgame play. I replayed five pairs of 250k-step Gate 1 policies with no filter against all three scripted opponents. A separate 20k-step, seed-7 comparison checked controller and headless training. Artifacts are under `bench-out/review-20261223/`.
+
+**Results and surprises.** The uniform assisted player timed out 96 times and was caught four times. The trained unfiltered player died 100 times in 12–14 moves. Together they cleared 100/100. F1 cleared 446/500 on Classic compared with F0’s 175/500. Only 5 of 54 F1 captures had at most 20 pellets left. No F1 Classic capture began with a live timer at 1. All 1,000 initial bundle and seed-31 rows matched after the mechanics changes. The 20k-step controller and bench matched weights and episode scores and lengths.
+
+**Decision [Inference].** Keep the reference defaults. This replay compared frozen checkpoints on previously used games, with exploration during original training coupled to episode length. Follow [the review](CORE_REVIEW_2026-12-23.md) before enabling alternating learners. Inspect local policy-schema and observation-reuse branches first.
+
+**Lesson.** A high assisted win rate and a low exploratory win rate can coexist. Hold Pac’s action set and clipping constant when changing opponents. A ghost policy must carry parameters across episodes to measure adaptation.
+
+## 2026-12-23 — Phase 1 browser policy compatibility
+
+**Hypothesis.** An imported schema-8 policy should select the same moves in AI Watch and headless inference given the same board, action filter and tie stream. A maze change should require clearing a trained or imported policy before another maze ID can appear on its saved weights.
+
+**Change.** Reviewed `086e2a3` (schema reader, parity and exact resume) and `d525ea2` (decision reuse and its resume state). Brought the schema reader and selected GUI and evaluator changes into the current review worktree. The GUI validates before replacing the linear agent, selects its feature flags and action sets from the file, and starts a board with the saved maze and ghost count. A tabular import now selects its saved maze too. The maze selector requires confirmation to clear trained or imported weights. Changing algorithms invalidates a pending import. The fixed-environment planner and lookahead tools use the same metadata reader.
+
+**Validation.** `src/App.test.tsx` compares every action in one seeded Classic game using a synthetic schema-8 policy and exercises the maze confirmation and pending-import paths. The first parity check exceeded Vitest's five-second limit because it rendered after every move. Batching the browser ticks retains the action-by-action comparison. In a separate headless replay, the saved Gate 1 F1 seed-31 checkpoint produced 93 clears and seven captures on seeds 153000000–153000099 with play filter `none`. All 100 rows matched the review log on seed, outcome, steps and pellets remaining. Replay JSON is at `/tmp/pac-phase1-schema8.json`. All 428 tests passed on Node 22.23.5.
+
+**Decision and lesson.** Apply the serialized feature contract before the first observation, including observations made by the Q-value overlay. A successful schema read establishes the shape of the model. Exact experiment reuse still needs a maze geometry fingerprint and comparison of the effective recipe, and exact resume needs the branch's training-state work reconciled with the review changes.
+
+## 2026-12-24 — Phase 1 maze identity, recipe checks and exact resume
+
+**Hypothesis.** An altered maze or training input should cause a run-reuse refusal even when the run's seed and step count match. A checkpoint taken mid-episode should produce the same policy and deterministic logs as an uninterrupted run.
+
+**Change.** Integrated the training-state code from `feat/policy-schema` at `086e2a3` while preserving the review's input checks and mechanics fixes. Policies now carry their maze geometry and rules version. New run manifests bind the checkpoint hash to the resolved environment, features, requested and effective filters, clipping, hyperparameters, reward, opponent, evaluation settings, seed, limits, warm-start source and training code. The launcher passes the same flags to training and reuse preflight. Exact resume checks the fixed recipe before changing artifacts, then restores the current board, RNGs, n-step buffer, learner, counters and scheduled evaluations. It trims provisional stop-only evaluations and CSV rows past the snapshot. `transferPolicy=` explicitly starts a new run across geometry or rules versions.
+
+**Validation and artifacts.** A schema-8 linear run (Gate 1 F1 seed-31 source, training seed 43, four-step returns, all legal actions) stopped at 7,301 of 20,000 steps. All 14 weights, 199 episode rows except throughput, and 10 evaluation rows matched the uninterrupted run. The reuse check accepted that recipe and refused a clip change from 0 to 100. See `/tmp/pac-phase1-final.m5mdbO/`. A separate tabular run (seed 5, three-step returns) was killed at its 5,000-step snapshot. After adding a torn CSV row, it resumed to 7,000 and matched the uninterrupted table, environment state, RNG, counters, 135 episode rows except throughput, and evaluation rows. See `/tmp/pac-phase1-crash.9FNaSW/`. All 450 tests across 39 files, typecheck, lint, the production build and planner launcher syntax checks passed on Node 22.23.5. Vite retained the existing optional CNN chunk size warning.
+
+**Failure and correction.** The original branch's automated kill fixture waited on subprocess stdout and timed out in this environment. The regression suite now uses a bounded snapshot fixture with a missing manifest and torn rows. The separate kill smoke observed the snapshot file directly. A refused resume initially lost its stderr diagnostic when the process exited immediately. Throwing the validation error preserved the message. TypeScript also caught an ambiguous filesystem overload in the implementation fingerprint helper. Specifying UTF-8 fixed it.
+
+**Decision and lesson.** Retain the existing training defaults. Archived runs can still be compared using their available evidence. Reuse requires a complete recipe, and exact resume requires the integrated training-state schema with the same training implementation and runtime. A policy export is sufficient for inference or a warm start. Resuming in the middle of an episode also requires the optimizer, RNG positions, simulator state and the boundary of each persisted log.
+
+## 2026-12-25 — Apply opponent and dynamics edits between boards
+
+**Hypothesis.** A Classic → Hybrid → Classic change during active training should keep each transition, including the terminal update, under one opponent. Hybrid should use all legal moves when the requested route filters are unsupported. The TD clip should remain 100 throughout the default linear run.
+
+**Change.** The app stages board settings in `useGameEnv` and applies them in `TrainingController.startEpisode()`, shared by training, AI watch and human play. The terminal update and episode accounting run before applying the next board's settings. Starting a board clears pending returns. Applying different settings starts a fresh telemetry segment and invalidates greedy evaluation from the previous settings. Telemetry shows the active opponent, queued edits, requested and effective train/play filters, and clip. Clipping derives from the requested training recipe and the bench still accepts an explicit `tdClip=` override. Route-guard validation stays in place.
+
+**Validation and artifacts.** The app regression exercises ten training moves, with two Classic boards, one Hybrid board, and the first move of the restored Classic board. It checks the opponent for each move, the Hybrid legal-action candidates, the terminal bootstrap mask, pending-return discard calls, segment changes, and clip 100 on all ten updates. A separate hook test stages a personality, reward, episode limit and power-pellet change. Three 20-step headless runs confirmed that an unsupported three-ghost board kept clip 100 with both filters off, while an explicit clip of 0 kept the Classic filters active. The logs and manifests are under `/tmp/pac-phase2-boundary.VkKPrq/`. All 451 tests, typecheck, lint and the production build passed on Node 22.23.5. Vite retained the existing CNN chunk-size warning.
+
+**Failure and correction.** Lint rejected a render request inside the frozen watch setup effect. The watch now starts its board inside the first interval callback and checks compatibility before it makes a decision. An existing guard test asserted that unsupported dynamics drop clipping to zero. The replacement assertion preserves the same clipping when the filter falls back to legal moves.
+
+**Decision and lesson.** Treat the board boundary as the point that commits configuration and starts a new metric series. Report the requested planner separately from its effective action set so an opponent comparison exposes a fallback. The earlier clip-zero behavior for incompatible linear bench configurations is available through the explicit override.
+
+## 2026-12-25 — Strict step order and exhaustive endgame oracle
+
+**Hypothesis.** A strict board should account for power pickup and every
+remaining contact before awarding a clear or timeout. A timer of 1 should
+describe the full upcoming tick. The legacy branch should reproduce archived
+games, and the bounded strict search should agree with exhaustive full forks
+when enumeration fits the same budget.
+
+**Change.** Added opt-in `rulesVersion=2` to the engine, browser, headless
+trainer and frozen evaluation. The engine reports a single clear, capture or
+timeout outcome. Version 2 ticks frightened and release timers at the end of
+the step, retains contact on the final-pellet tick, and awards the clear before
+a coincident timeout. Version 1 keeps its original order and remains the
+default. Strict observations add exact per-ghost timers, and the CNN timing
+layout adds two planes. Existing packed keys and frozen feature vectors keep
+their shape. Strict survival search skips the incomplete legacy state key and
+credits a timeout with only the moves survived. The validated route guard still
+runs on v1.
+
+**Validation and artifacts.** All 468 tests across 41 files, typecheck, lint,
+the production build and diff checks passed on Node 22.23.5. Vite retained the
+CNN chunk-size warning. Engine tests cover regular and power pellets, timers,
+swaps, two ghosts and cap contact at speeds 0, 1 and 2. The oracle and planner
+matched action scores on 12 short Hybrid endgames at five moves, two samples
+and up to 160 nodes per action and sample, using each version's objective.
+Two mirrored one-tick fixtures showed the legacy timeout tie and the strict
+clear preference. Strict save, resume from 45 to 90 steps, and reuse
+preflight passed in `/tmp/pac-strict-smoke.m8uT3B/`. The browser latency of
+strict search was outside this check.
+
+**Measured result and surprise.** [Test history](test_history.md#2026-12-25--paired-legacy-and-strict-rule-replays)
+records 600 matching archived legacy rows and the paired v2 outcomes. Strict
+clears rose from 446 to 452 across the five frozen F1 policies, with 42 gained
+and 36 lost. None of the strict captures in this panel occurred on a board
+with zero pellets remaining. The experiment changes both terminal and timer
+rules and cannot attribute the result to either mechanism on its own.
+
+**Decision and lesson.** Keep v1 as the reference and v2 opt-in. An engine
+outcome carries more information than the remaining pellet count. Preserve
+historical planning semantics for archived runs, and compare new pruning
+or terminal values against a full-fork oracle before enabling them for play.
+
 ## 2026-12-29 — Independent learning against fixed ghosts
 
 **Question.** Does the nine-feature learner use ghost and pellet signals, and does training beat a fixed local rule? Predicted at least ten points lost against Classic v1 and v2 without ghost or pellet inputs. After seeing those ablations, predicted a five-point advantage over a new local control before running it.

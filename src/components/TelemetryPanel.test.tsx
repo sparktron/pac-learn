@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TelemetryPanel, type TelemetryPanelProps } from './TelemetryPanel';
+import { defaultParams } from '../env/environment';
 
 afterEach(cleanup);
 
@@ -11,6 +12,10 @@ const baseProps: TelemetryPanelProps = {
   epsilons: [0.5, 0.4, 0.3],
   curEpsilon: 0.3,
   trainingWins: 1,
+  statsSegment: 1,
+  activeParams: defaultParams,
+  actionSummary: 'TD clip 100',
+  hasPendingParams: false,
   greedyEval: null,
   onEvaluate: () => {},
   timeRange: 120,

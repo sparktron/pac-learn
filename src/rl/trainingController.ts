@@ -1,10 +1,11 @@
+import { assertClean, checkGameSeeds } from '../bench/integrity';
 import { SeededRng } from '../engine/prng';
 import { type Action, type Vec2 } from '../engine/types';
 import { supportsRouteGuard } from '../env/escapeRoutes';
-import { PacmanEnvironment } from '../env/environment';
+import { PacmanEnvironment, type EnvParams } from '../env/environment';
 import { type GreedyTieBreak, type QLearningAgent } from './qlearning';
 import { LinearQLearningAgent } from './linearQlearning';
-import type { ActionSet } from './actionSets';
+import { NO_ACTION_FILTER, type ActionSet, type ActionSets } from './actionSets';
 import { DEFAULT_TRAINING_PRESET, initializeTrainingEpisode } from './trainingPreset';
 
 /** The action set actually in force for a purpose: 'none' for the tabular
@@ -18,6 +19,19 @@ export function effectiveActions(env: PacmanEnvironment, agent: QLearningAgent |
 /** True when training explores and bootstraps over a filtered action set. */
 export function guardedTraining(env: PacmanEnvironment, agent: QLearningAgent | LinearQLearningAgent): boolean {
   return effectiveActions(env, agent, 'train') !== 'none';
+}
+
+export function requestedActions(agent: QLearningAgent | LinearQLearningAgent): ActionSets {
+  return agent instanceof LinearQLearningAgent
+    ? { train: agent.trainActions, play: agent.playActions }
+    : NO_ACTION_FILTER;
+}
+
+/** The requested training recipe picks the default. Opponent compatibility
+ *  controls which filter can run without changing the TD update. */
+export function trainingTdClip(agent: QLearningAgent | LinearQLearningAgent, override?: number): number {
+  return override ?? (agent instanceof LinearQLearningAgent && agent.trainActions !== 'none'
+    ? DEFAULT_TRAINING_PRESET.guardedTdClip : 0);
 }
 
 /** Candidate actions. 'train' (exploration and the Bellman target) uses the
@@ -56,12 +70,20 @@ export class TrainingController {
   private loopId = 0;
   private rng = new SeededRng(DEFAULT_TRAINING_PRESET.seed);
   readonly stats: TrainingStats = { episodeScores: [], episodeLengths: [], epsilons: [], episodeWins: 0 };
+  private segment = 1;
+  private segmentParams: EnvParams;
   private recordingEpisodes = false;
   private recordings: EpisodeRecording[] = [];
   private currentEpisodeFrames: EpisodeFrame[] = [];
   private episodeSeed = 0;
 
-  constructor(private env: PacmanEnvironment, private agent: QLearningAgent | LinearQLearningAgent) {}
+  constructor(
+    private env: PacmanEnvironment,
+    private agent: QLearningAgent | LinearQLearningAgent,
+    private applyEpisodeParams?: () => void,
+  ) { this.segmentParams = env.params; }
+
+  get statsSegment(): number { return this.segment; }
 
   setSeed(seed: number): void {
     this.rng = new SeededRng(seed);
@@ -76,6 +98,12 @@ export class TrainingController {
     this.agent.discardPendingTransitions();
     this.currentEpisodeFrames = [];
     this.episodeSeed = seed;
+    this.applyEpisodeParams?.();
+    if (this.segmentParams !== this.env.params) {
+      this.segmentParams = this.env.params;
+      this.segment += 1;
+      this.resetStats();
+    }
     initializeTrainingEpisode(this.env, seed, this.rng);
   }
 
@@ -92,7 +120,7 @@ export class TrainingController {
     const action = this.agent.act(obs, legal, () => this.rng.next());
     const res = this.env.step(action);
     const nextLegal: Action[] = res.done ? [] : policyActions(this.env, this.agent);
-    const tdClip = guardedTraining(this.env, this.agent) ? DEFAULT_TRAINING_PRESET.guardedTdClip : 0;
+    const tdClip = trainingTdClip(this.agent);
     this.agent.update(obs, action, res.reward, res.obs, res.done, nextLegal, tdClip);
 
     // Record frame if recording
@@ -114,7 +142,7 @@ export class TrainingController {
       this.stats.episodeScores.push(res.info.score);
       this.stats.episodeLengths.push(res.info.step);
       this.stats.epsilons.push(this.agent.hyper.epsilon);
-      if (res.info.pelletsLeft === 0) this.stats.episodeWins += 1;
+      if (res.outcome === 'clear') this.stats.episodeWins += 1;
 
       // Save recording if enabled
       if (this.recordingEpisodes && this.currentEpisodeFrames.length > 0) {
@@ -126,10 +154,7 @@ export class TrainingController {
           finalLength: res.info.step,
         });
       }
-      this.currentEpisodeFrames = [];
-
-      this.episodeSeed = this.rng.int(1_000_000);
-      initializeTrainingEpisode(this.env, this.episodeSeed, this.rng);
+      this.startEpisode(this.rng.int(1_000_000));
     }
   }
 
@@ -195,6 +220,7 @@ export class TrainingController {
     if (!Number.isInteger(episodes) || episodes <= 0) {
       throw new Error('evaluate(): episodes must be a positive integer');
     }
+    assertClean(checkGameSeeds([evalSeed, evalSeed + episodes - 1], 'evalSeed'), 'Invalid evaluation range');
     const env = new PacmanEnvironment();
     env.setParams(this.env.params);
     let score = 0;
@@ -216,8 +242,8 @@ export class TrainingController {
         if (done) {
           score += res.info.score;
           len += res.info.step;
-          if (res.info.captured) captures += 1;
-          else if (res.info.pelletsLeft === 0) wins += 1;
+          if (res.outcome === 'capture') captures += 1;
+          else if (res.outcome === 'clear') wins += 1;
         }
       }
     }

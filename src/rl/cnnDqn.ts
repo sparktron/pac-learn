@@ -4,14 +4,14 @@ import { initializeTensorRuntime, tf } from './tfRuntime';
 
 export const CNN_GRID_WIDTH = 28;
 export const CNN_GRID_HEIGHT = 31;
-export const CNN_OBSERVATION_PLANES = { legacy: 6, heading: 10, 'heading-identity': 20 } as const;
+export const CNN_OBSERVATION_PLANES = { legacy: 6, heading: 10, 'heading-identity': 20, 'heading-timers': 12 } as const;
 export type CnnObservation = keyof typeof CNN_OBSERVATION_PLANES;
 export const DEFAULT_CNN_OBSERVATION = 'heading' as const;
 export const CNN_INPUT_PLANES = CNN_OBSERVATION_PLANES[DEFAULT_CNN_OBSERVATION];
 
 /** Validate a layout from CLI arguments or checkpoint metadata. */
 export function parseCnnObservation(value: unknown): CnnObservation {
-  if (value === 'legacy' || value === 'heading' || value === 'heading-identity') return value;
+  if (value === 'legacy' || value === 'heading' || value === 'heading-identity' || value === 'heading-timers') return value;
   throw new Error(`Unknown CNN observation layout: ${String(value)}`);
 }
 export const CNN_STATE_SIZE = CNN_GRID_WIDTH * CNN_GRID_HEIGHT * CNN_INPUT_PLANES;
@@ -54,8 +54,15 @@ export const encodeCnnState = (env: PacmanEnvironment, observation: CnnObservati
   const pac = env.getPacmen()[0];
   if (pac) data[offset(pac.pos.x, pac.pos.y, 3)] = 1;
   for (const ghost of env.ghosts) {
-    if (ghost.inBox || ghost.releaseDelay > 0) continue;
     const { x, y } = ghost.pos;
+    if (observation === 'heading-timers') {
+      // Bounded and monotonic across durations. Preserve the largest value when ghosts overlap.
+      for (const [plane, ticks] of [[10, ghost.edibleTimer], [11, ghost.releaseDelay]]) {
+        const index = offset(x, y, plane);
+        data[index] = Math.max(data[index], ticks / (1 + ticks));
+      }
+    }
+    if (ghost.inBox || ghost.releaseDelay > 0) continue;
     data[offset(x, y, ghost.edibleTimer > 0 ? 5 : 4)] = 1;
     if (observation === 'legacy') continue;
     // Shared one-hot directions retain both headings when ghosts overlap.

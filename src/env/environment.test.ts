@@ -1,5 +1,6 @@
 import { describe, expect, test, beforeEach } from 'vitest';
 import { PacmanEnvironment, cruiseElroySpeed, pelletProgressPotential, potentialShapingReward } from './environment';
+import { MAZES } from '../mazes/mazes';
 import { observationKey } from './observation';
 import { toAction, type Action } from '../engine/types';
 
@@ -9,6 +10,51 @@ describe('environment', () => {
   beforeEach(() => {
     env = new PacmanEnvironment();
     env.reset(42);
+  });
+
+  test('every shipped pellet is reachable on the actual Pac movement graph', () => {
+    for (const { id } of MAZES) {
+      env.setParams({ mazeId: id });
+      env.reset(7);
+      const { width, pellets, powerPellets } = env.world;
+      const { x, y } = env.getPacmen()[0].pos;
+      const { neighbors } = env.escapeGraph();
+      const seen = new Set([y * width + x]);
+      for (const tile of seen) for (const next of neighbors[tile]) if (next >= 0) seen.add(next);
+      const reachable = [...seen].filter(t => pellets[Math.floor(t / width)][t % width]
+        || powerPellets[Math.floor(t / width)][t % width]);
+      expect(reachable.length, id).toBe(env.pelletsLeft);
+    }
+  });
+
+  test('observations retain decision-time positions after a transition', () => {
+    env.ghosts[0].inBox = false;
+    env.ghosts[0].pos = { x: 3, y: 1 };
+    env.setParams({ ghostSpeed: 1 });
+    const before = env.observe();
+    const snapshot = structuredClone(before);
+    env.step(toAction(3));
+    expect(before).toEqual(snapshot);
+  });
+
+  test.each(['pacman-classic', 'vertical-loop'])('touch wraps across open tunnel mouths in %s', mazeId => {
+    env.setParams({ mazeId, captureRules: 'touch', pacmanSpeed: 0, ghostSpeed: 0, numGhosts: 1 });
+    env.reset(7);
+    const vertical = !!env.world.verticalTunnel;
+    env.getPacmen()[0].pos = vertical ? { x: 6, y: 0 } : { x: 0, y: 13 };
+    env.ghosts[0].inBox = false;
+    env.ghosts[0].pos = vertical ? { x: 6, y: env.world.height - 1 } : { x: env.world.width - 1, y: 13 };
+    expect(env.step(toAction(0)).info.captured).toBe(true);
+  });
+
+  test('eating one ghost cannot mask a second contact on an intermediate tile', () => {
+    env.setParams({ pacmanSpeed: 2, ghostSpeed: 0 });
+    env.reset(42);
+    for (const ghost of env.ghosts) {
+      Object.assign(ghost, { inBox: false, pos: { x: 14, y: 23 }, releaseDelay: 0 });
+    }
+    env.ghosts[0].edibleTimer = 5;
+    expect(env.step(toAction(3)).info.captured).toBe(true);
   });
 
   test('initializes with pellets', () => {
@@ -39,17 +85,31 @@ describe('environment', () => {
     expect(env.stepCount).toBe(initialSteps + 1);
   });
 
-  test('detects win condition when pellets are cleared', () => {
-    // Manually clear pellets to test win condition
-    let result = env.step(toAction(0));
-    // Keep stepping until we've cleared all pellets (happens naturally or by force)
-    // For this test, we just verify the done flag works
-    while (env.pelletsLeft > 0 && result.info.step < env.params.maxEpisodeSteps) {
-      result = env.step(toAction(0));
+  test('clears each full board by chasing pellets with no ghosts', () => {
+    for (const { id } of MAZES) {
+      env.setParams({ mazeId: id, numGhosts: 0 });
+      let obs = env.reset(7);
+      let done = false;
+      for (let step = 0; step < env.params.maxEpisodeSteps && !done; step++) {
+        expect(obs.nearestPelletDir, id).toBeLessThan(4);
+        const result = env.step(toAction(obs.nearestPelletDir));
+        obs = result.obs;
+        done = result.done;
+      }
+      expect(done, id).toBe(true);
+      expect(env.pelletsLeft, id).toBe(0);
+      expect(env.powerPelletsLeft, id).toBe(0);
     }
-    if (env.pelletsLeft === 0) {
-      expect(result.done).toBe(true);
-    }
+  });
+
+  test('a ghost eaten at its spawn on a houseless board cannot immediately capture Pac', () => {
+    env.setParams({ mazeId: 'arena', pacmanSpeed: 0, ghostSpeed: 0, numGhosts: 1 });
+    env.reset(7);
+    env.getPacmen()[0].pos = { ...env.ghosts[0].pos };
+    env.ghosts[0].edibleTimer = 5;
+    expect(env.step(toAction(0)).info.captured).toBe(false);
+    expect(env.getPacmen()[0].ghostsEatenCombo).toBe(1);
+    expect(env.step(toAction(0)).info.captured).toBe(true);
   });
 
   test('enforces max episode steps limit', () => {
@@ -226,30 +286,28 @@ describe('environment', () => {
     expect(result.done).toBe(false);
   });
 
-  // N3 regression (supersedes H7): win on last pellet beats a same-tick ghost
-  // collision. The earlier H7 behavior preferred death; we now prefer the
-  // win so the agent learns the correct +winBonus terminal Q-value for
-  // last-pellet states. Pac is on the last pellet AND a ghost is on the
-  // same tile — N3 says winBonus wins, collision is never evaluated.
-  test('win on last pellet beats same-tick ghost collision (N3)', () => {
-    env.params.captureRules = 'tile';
-    env.params.numGhosts = 1;
-    env.params.pacmanSpeed = 0;
-    env.params.ghostSpeed = 0;
-    env.params.reward = { ...env.params.reward, winBonus: 1000, deathPenalty: -100 };
+  // N3 explicitly resolves a final pellet before ghost movement or capture.
+  test('moving onto the final pellet wins even with a stationary ghost on it (N3)', () => {
+    env.setParams({ numGhosts: 1, ghostSpeed: 0, enablePowerPellets: false, maxEpisodeSteps: 1 });
     env.reset(42);
-    // Force win condition at step start (the env-internal flag in real play
-    // would be set by pac eating the last pellet earlier this step).
-    env.pelletsLeft = 0;
-    const ghost = env.ghosts[0];
-    ghost.pos = { ...env.getPacmen()[0].pos };
-    ghost.edibleTimer = 0;
-    ghost.inBox = false;
-    ghost.releaseDelay = 0;
-    const res = env.step(toAction(0));
-    expect(res.done).toBe(true);
-    // Reward should reflect +winBonus, NOT deathPenalty.
-    expect(res.reward).toBeGreaterThan(900); // ~ +1000 winBonus + small step penalty
+    env.world.pellets.forEach(row => row.fill(false));
+    env.world.pellets[23][14] = true;
+    env.totalPellets = env.pelletsLeft = 1;
+    Object.assign(env.ghosts[0], { pos: { x: 14, y: 23 }, inBox: false });
+    const result = env.step(toAction(3));
+    expect(result.done).toBe(true);
+    expect(result.info).toMatchObject({ pelletsLeft: 0, captured: false, step: 1 });
+    const { stepPenalty, pelletReward, winBonus } = env.params.reward;
+    expect(result.reward).toBeCloseTo(stepPenalty + pelletReward + winBonus);
+  });
+
+  test.each(['heatmap', 'hybrid'] as const)('%s tracks Pac before movement and forgets visits on reset', ghostAIType => {
+    env.setParams({ ghostAIType });
+    const before = env.reset(7).pac;
+    env.step(toAction(3));
+    expect(env.world.heatmap[before.y][before.x]).toBe(env.params.heatmapLearningRate);
+    env.reset(8);
+    expect(env.world.heatmap.flat().every(value => value === 0)).toBe(true);
   });
 
   // H10 regression: an out-of-range action must not corrupt observation keys.

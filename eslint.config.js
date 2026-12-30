@@ -7,6 +7,7 @@ export default tseslint.config(
   // Build output, deps, and run artifacts are not linted.
   {
     ignores: [
+      '.claude/worktrees/**',
       'dist/**',
       'node_modules/**',
       'coverage/**',

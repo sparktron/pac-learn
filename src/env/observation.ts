@@ -3,6 +3,11 @@ import { canPacmanEnter } from './pacmanTraversal';
 import type { WorldState } from './environment';
 
 export interface Observation {
+  /** Strict observation extension. Packed legacy keys and weights keep their layout. */
+  ghostTiming?: {
+    version: 2;
+    ghosts: ReadonlyArray<{ id: number; pos: Vec2; frightenedTicks: number; releaseTicks: number; inBox: boolean }>;
+  };
   pac: Vec2;
   /**
    * Coarse Pac-Man location. 0 is the whole-maze baseline; 0–8 encode a 3×3
@@ -59,7 +64,7 @@ export interface Observation {
   ghostHeadings: [number, number];
   /**
    * Action taken to arrive at the current state.
-   * -1 = episode start (no previous action), 0–3 = up/right/down/left.
+   * -1 = episode start (no previous action), 0–3 = up/down/left/right.
    * Breaks state aliasing between opposite movement directions so the agent can
    * learn "don't reverse toward the ghost" and avoid two-tile oscillation loops.
    */
@@ -358,9 +363,10 @@ export const encodeObservation = (
   ];
 
   return {
-    pac,
+    // A transition can outlive the next movement (e.g. in an n-step buffer).
+    pac: { ...pac },
     pacRegion,
-    ghosts,
+    ghosts: ghosts.map(g => ({ ...g })),
     wallMask: mask,
     nearestPelletDir: pellet.dir,
     nearestPelletDist: pellet.dist,
@@ -463,10 +469,10 @@ export const observationKeyToString = (key: number): string => {
 };
 
 /**
- * Inverse of observationKeyToString: parse a serialized "v9:…" key string back
+ * Inverse of observationKeyToString: parse a serialized "v12:…" key string back
  * to the numeric key, using the SAME base constants as observationKey() so the
  * two can never drift apart (D5.10). Returns null for a wrong version, wrong
- * field count, or any non-numeric field — callers skip such entries on load.
+ * field count, or any field outside its canonical representation.
  *
  * Previously qlearning.load() re-implemented this packing with the base
  * constants hardcoded inline; the v8→v9 bump had to be mirrored there by hand.
@@ -490,5 +496,7 @@ export const stringToObservationKey = (keyStr: string): number | null => {
   key += pelletsBucket * place;    place *= PELLETS_REMAINING_BUCKET_BASE;
   key += powerBucket * place;      place *= POWER_PELLETS_BUCKET_BASE;
   key += pacRegion * place;
-  return key;
+  // A field outside its radix carries into the next field and aliases a
+  // different observation. Also reject numeric prefixes such as "2x".
+  return observationKeyToString(key) === keyStr ? key : null;
 };

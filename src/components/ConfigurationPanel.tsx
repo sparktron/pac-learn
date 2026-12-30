@@ -1,5 +1,6 @@
 import { type Dispatch, type SetStateAction } from 'react';
 import { type EnvParams } from '../env/environment';
+import { ENV_RULES_VERSION, isRulesVersion, STRICT_RULES_VERSION, type RulesVersion } from '../env/rulesVersion';
 import type { QLearningAgent } from '../rl/qlearning';
 import type { LinearQLearningAgent } from '../rl/linearQlearning';
 import type { GhostAIType } from '../ghosts/ghostAi';
@@ -91,7 +92,7 @@ const VariableReference = (): JSX.Element => (
         </div>
         <div className="howto-item">
           <dt>survivalReward</dt>
-          <dd>Small positive reward added every step the agent stays alive. Counteracts <code>stepPenalty</code> and rewards longevity. The "survival" preset raises this to 0.2 — roughly 10× the default — making staying alive the dominant objective over collecting pellets.</dd>
+          <dd>Small positive reward added every step the agent stays alive. Counteracts <code>stepPenalty</code> and rewards longevity. The "survival" preset raises this to 0.2 — up from the default of zero — making staying alive the dominant objective over collecting pellets.</dd>
         </div>
       </dl>
     </div>
@@ -120,11 +121,11 @@ const VariableReference = (): JSX.Element => (
         </div>
         <div className="howto-item">
           <dt>heatmapLearningRate</dt>
-          <dd>How strongly each ghost visit marks a tile on the danger heatmap. Higher values create a more reactive but noisier map. Only affects agents using Heatmap or Hybrid ghost AI modes — has no effect on Classic.</dd>
+          <dd>Amount added to Pac’s tile before movement. Heatmap and Hybrid ghosts use this trail to choose moves. The trail resets every game.</dd>
         </div>
         <div className="howto-item">
           <dt>heatmapDecayRate</dt>
-          <dd>Multiplier applied to every heatmap cell each step, causing old danger markings to fade. Values close to 1.0 give the map long memory. Lower values make the map forget danger zones quickly, suited to environments where ghosts move unpredictably.</dd>
+          <dd>Multiplier applied to every tile each step. Values close to 1 keep Pac’s trail visible longer.</dd>
         </div>
       </dl>
     </div>
@@ -146,6 +147,8 @@ export interface ConfigurationPanelProps {
   changeAlgorithm: (a: Algorithm) => void;
   params: EnvParams;
   setParams: Dispatch<SetStateAction<EnvParams>>;
+  changeMaze: (id: string) => void;
+  changeRulesVersion: (version: RulesVersion) => void;
   changeNumGhosts: (n: number) => void;
   ghostAIType: GhostAIType;
   setGhostAIType: (t: GhostAIType) => void;
@@ -192,7 +195,7 @@ export interface ConfigurationPanelProps {
 export function ConfigurationPanel(props: ConfigurationPanelProps): JSX.Element {
   const {
     rewardPreset, onSaveParams, activeTab, setActiveTab,
-    mode, setMode, watchStatus, algorithm, changeAlgorithm, params, setParams, changeNumGhosts,
+    mode, setMode, watchStatus, algorithm, changeAlgorithm, params, setParams, changeMaze, changeRulesVersion, changeNumGhosts,
     ghostAIType, setGhostAIType, viewMode, setViewMode, setGhostPersonality,
     setRewardPreset, setReward, agent,
     initialEpsilon, tuningSlots, tuningStatus, onSaveTuning, onLoadTuning, onEditHyper,
@@ -260,7 +263,7 @@ export function ConfigurationPanel(props: ConfigurationPanelProps): JSX.Element 
                 </Field>
                 <Field label="Maze" htmlFor="cfg-maze">
                   <select id="cfg-maze" className="field-select" value={params.mazeId}
-                    onChange={(e) => setParams((p) => ({ ...p, mazeId: e.target.value }))}>
+                    onChange={(e) => changeMaze(e.target.value)}>
                     {MAZES.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                   </select>
                 </Field>
@@ -280,6 +283,16 @@ export function ConfigurationPanel(props: ConfigurationPanelProps): JSX.Element 
                     onChange={(e) => setParams((p) => ({ ...p, captureRules: e.target.value as 'touch' | 'tile' }))}>
                     <option value="touch">touch</option>
                     <option value="tile">tile</option>
+                  </select>
+                </Field>
+                <Field label="Episode rules" htmlFor="cfg-rules">
+                  <select id="cfg-rules" className="field-select" value={params.rulesVersion ?? ENV_RULES_VERSION}
+                    onChange={(e) => {
+                      const version = Number(e.target.value);
+                      if (isRulesVersion(version)) changeRulesVersion(version);
+                    }}>
+                    <option value={ENV_RULES_VERSION}>Legacy (v1)</option>
+                    <option value={STRICT_RULES_VERSION}>Strict (v2)</option>
                   </select>
                 </Field>
                 <Field label="ghostSpeed" htmlFor="cfg-gspeed">
@@ -313,7 +326,7 @@ export function ConfigurationPanel(props: ConfigurationPanelProps): JSX.Element 
               <Toggle id="tog-elroy" label="Cruise Elroy" sublabel="Blinky speeds up as pellets clear"
                 checked={params.elroyEnabled}
                 onChange={(v) => setParams((p) => ({ ...p, elroyEnabled: v }))} />
-              <Toggle id="tog-hm" label="Show ghost heatmap" sublabel="visualize danger overlay"
+              <Toggle id="tog-hm" label="Show Pac heatmap" sublabel="recent Pac positions this game"
                 checked={viewMode === 'heatmap'}
                 onChange={(v) => setViewMode(v ? 'heatmap' : 'live')} />
             </div>

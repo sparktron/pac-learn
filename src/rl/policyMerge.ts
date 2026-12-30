@@ -39,6 +39,11 @@ export const mergePolicies = (policies: SerializedPolicy[]): MergeResult => {
 
   const version = policies[0].observationKeyVersion;
   for (let i = 1; i < policies.length; i += 1) {
+    for (const field of ['mazeId', 'mazeFingerprint', 'rulesVersion', 'numGhostsEncoded'] as const) {
+      if (policies[i][field] !== policies[0][field]) {
+        throw new Error(`${field} mismatch: policy ${i} has ${policies[i][field]}, expected ${policies[0][field]}`);
+      }
+    }
     if (policies[i].observationKeyVersion !== version) {
       throw new Error(
         `observationKeyVersion mismatch: policy ${i} has ${policies[i].observationKeyVersion}, expected ${version}`,
@@ -79,7 +84,8 @@ export const mergePolicies = (policies: SerializedPolicy[]): MergeResult => {
           slotsWithVisitsUsed += 1;
           qSum[i] += q * w;
           vSum[i] += w;
-          rvSum[i] += rawVisits;
+          // Match the live Uint32 visit counters, including saturation.
+          rvSum[i] = Math.min(0xffffffff, rvSum[i] + rawVisits);
         }
       }
     }
@@ -102,6 +108,8 @@ export const mergePolicies = (policies: SerializedPolicy[]): MergeResult => {
   const merged: SerializedPolicy = {
     algorithm: policies[0].algorithm,
     mazeId: policies[0].mazeId,
+    mazeFingerprint: policies[0].mazeFingerprint,
+    rulesVersion: policies[0].rulesVersion,
     timestamp: new Date().toISOString(),
     numGhostsEncoded: policies[0].numGhostsEncoded,
     observationKeyVersion: policies[0].observationKeyVersion,

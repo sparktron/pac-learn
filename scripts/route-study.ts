@@ -29,9 +29,8 @@ async function evaluate(source: string, decide: Decide, guarded: boolean) {
       const candidates = guarded ? env.getRouteActions() : legal;
       if (candidates.length < legal.length) filtered++;
       const action = await decide(candidates, () => ties.next());
-      const { done, info } = env.step(action);
-      if (!done) continue;
-      const outcome = info.captured ? 'capture' : info.pelletsLeft === 0 ? 'clear' : 'timeout';
+      const { outcome, info } = env.step(action);
+      if (outcome === null) continue;
       outcomes.push({ seed, outcome, steps: info.step, left: info.pelletsLeft });
       break;
     }

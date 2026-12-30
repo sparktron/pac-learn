@@ -1,6 +1,8 @@
 import { observationKey, observationKeyToString, stringToObservationKey, OBSERVATION_KEY_VERSION, type Observation } from '../env/observation';
 import { type Action, ACTIONS } from '../engine/types';
 import { NStepReturnBuffer, type NStepTransition } from './nStep';
+import { mazeFingerprint, policyMazeProblem } from '../mazes/mazes';
+import { ENV_RULES_VERSION, isRulesVersion, type RulesVersion } from '../env/rulesVersion';
 
 /**
  * How greedy `act()` breaks ties between equal-max Q-values (T4).
@@ -87,11 +89,13 @@ export interface QHyperParams {
 export interface SerializedPolicy {
   algorithm: 'qlearning';
   mazeId: string;
+  mazeFingerprint?: string;
+  rulesVersion?: number;
   timestamp: string;
   /** Number of ghosts the env had during training. */
   numGhostsEncoded: number;
   /** observationKey() layout version. Policies with a different version have
-   *  incompatible keys and their Q-tables are discarded on load. */
+   *  incompatible keys and are rejected without changing the live agent. */
   observationKeyVersion: number;
   hyper: QHyperParams;
   qTable: Record<string, number[]>; // Serialized with string keys for readability
@@ -105,6 +109,9 @@ export interface SerializedPolicy {
    */
   visitTable?: Record<string, number[]>;
 }
+
+/** Everything a tabular agent needs to continue training exactly. */
+export type TabularTrainingState = ReturnType<QLearningAgent['saveTrainingState']>;
 
 export class QLearningAgent {
   /** Tie-break this agent should be evaluated with. See T4 evidence above. */
@@ -305,7 +312,7 @@ export class QLearningAgent {
     this.trainedNumGhosts = n;
   }
 
-  serialize(mazeId: string, numGhostsEncoded: number): SerializedPolicy {
+  serialize(mazeId: string, numGhostsEncoded: number, rulesVersion: RulesVersion = ENV_RULES_VERSION): SerializedPolicy {
     const qTable: Record<string, number[]> = {};
     const visitTable: Record<string, number[]> = {};
     for (const [key, values] of this.q.entries()) {
@@ -317,6 +324,8 @@ export class QLearningAgent {
     return {
       algorithm: 'qlearning',
       mazeId,
+      mazeFingerprint: mazeFingerprint(mazeId),
+      rulesVersion,
       timestamp: new Date().toISOString(),
       // Prefer the pinned trained-with value over the caller's argument so
       // a save after the user fiddles with the numGhosts input records the
@@ -331,12 +340,36 @@ export class QLearningAgent {
 
   /** Load a compatible policy. Returns false when its encoded state cannot be
    *  used by the current agent/environment contract. */
-  load(data: SerializedPolicy, currentNumGhosts?: number): boolean {
-    // Preserve exploration hyperparams across load(). A serialized policy
-    // carries its end-of-training (decayed) ε; copying it wholesale would
-    // pin a freshly-warmstarted worker at near-greedy and silently kill
-    // federated exploration. Keep the live agent's epsilon* and
-    // endgameEpsilon* fields; take everything else from disk.
+  load(data: SerializedPolicy, currentNumGhosts?: number, allowTransfer = false, rulesVersion: RulesVersion = ENV_RULES_VERSION): boolean {
+    // Stage all rows before replacing any state. A failed import can occur
+    // while a trained agent is playing or has pending n-step rewards.
+    const { hyper, qTable, visitTable, numGhostsEncoded } = data;
+    if (data.algorithm !== 'qlearning' || data.observationKeyVersion !== OBSERVATION_KEY_VERSION
+      || policyMazeProblem(data, allowTransfer)
+      || (data.rulesVersion !== undefined && !isRulesVersion(data.rulesVersion))
+      || (!allowTransfer && (data.rulesVersion ?? ENV_RULES_VERSION) !== rulesVersion)
+      || !Number.isInteger(numGhostsEncoded) || numGhostsEncoded < 0
+      || (currentNumGhosts !== undefined && currentNumGhosts !== numGhostsEncoded)
+      || !hyper || typeof hyper !== 'object' || Array.isArray(hyper)
+      || ![hyper.alpha, hyper.gamma, hyper.epsilon, hyper.epsilonDecay, hyper.epsilonMin].every(Number.isFinite)
+      || Object.values(hyper).some(v => v !== undefined && !Number.isFinite(v))
+      || (hyper.nStep !== undefined && (!Number.isInteger(hyper.nStep) || hyper.nStep < 1))
+      || !qTable || typeof qTable !== 'object' || Array.isArray(qTable)
+      || (visitTable !== undefined && (!visitTable || typeof visitTable !== 'object' || Array.isArray(visitTable)))) {
+      return false;
+    }
+    const rows = new Map<number, [Float32Array, Uint32Array]>();
+    for (const [keyStr, values] of Object.entries(qTable)) {
+      const key = stringToObservationKey(keyStr);
+      const visits = visitTable?.[keyStr];
+      if (key === null || !Array.isArray(values) || values.length !== ACTIONS.length
+        || !values.every(v => Number.isFinite(v) && Number.isFinite(Math.fround(v)))
+        || (visitTable && (!Array.isArray(visits) || visits.length !== ACTIONS.length
+          || !visits.every(v => Number.isInteger(v) && v >= 0 && v <= 0xffffffff)))) return false;
+      rows.set(key, [new Float32Array(values), visits ? new Uint32Array(visits) : new Uint32Array(ACTIONS.length)]);
+    }
+
+    // Keep the live exploration schedule when warm-starting from a policy.
     const liveExploration = {
       epsilon: this.hyper.epsilon,
       epsilonDecay: this.hyper.epsilonDecay,
@@ -347,55 +380,52 @@ export class QLearningAgent {
       epsilonMinFloor: this.hyper.epsilonMinFloor,
     };
     this.hyper = { ...data.hyper, ...liveExploration };
-    const policyVersion = data.observationKeyVersion ?? 1;
-    if (policyVersion !== OBSERVATION_KEY_VERSION) {
-      console.warn(
-        `[QLearningAgent] policy key version ${policyVersion} != current ${OBSERVATION_KEY_VERSION}. ` +
-        'Q-table discarded — training from scratch with the updated encoder.',
-      );
-      this.q.clear();
-      this.visits.clear();
-      this.trainedNumGhosts = null;
-      this.loadedNumGhosts = null;
-      return false;
-    }
-
-    if (
-      currentNumGhosts !== undefined &&
-      data.numGhostsEncoded !== undefined &&
-      data.numGhostsEncoded !== currentNumGhosts
-    ) {
-      // Don't half-load: coincidentally-matching keys across different
-      // ghost counts encode different geometric situations, so the loaded
-      // Q-values would silently alias unrelated states. Clean miss is
-      // strictly better than stale contamination.
-      console.warn(
-        `[QLearningAgent] numGhosts mismatch: policy was trained with ${data.numGhostsEncoded} ghost(s) ` +
-        `but env has ${currentNumGhosts}. Q-table discarded — training from scratch.`,
-      );
-      this.q.clear();
-      this.visits.clear();
-      this.trainedNumGhosts = null;
-      this.loadedNumGhosts = null;
-      return false;
-    }
-
-    // Q-table accepted: pin trainedNumGhosts to the loaded value so a
-    // later serialize() records the truthful trained-with count.
-    this.loadedNumGhosts = data.numGhostsEncoded ?? null;
-    this.trainedNumGhosts = data.numGhostsEncoded ?? null;
+    this.loadedNumGhosts = numGhostsEncoded;
+    this.trainedNumGhosts = numGhostsEncoded;
+    this.discardPendingTransitions();
     this.q.clear();
     this.visits.clear();
-    // D5.10: decode each serialized key via the shared inverse in observation.ts
-    // (same base constants as observationKey) instead of re-packing here with
-    // hardcoded bases. Skips entries whose version/format doesn't match.
-    for (const [keyStr, values] of Object.entries(data.qTable)) {
-      const key = stringToObservationKey(keyStr);
-      if (key === null) continue;
-      this.q.set(key, new Float32Array(values));
-      const v = data.visitTable?.[keyStr];
-      this.visits.set(key, v ? new Uint32Array(v) : new Uint32Array(4));
+    for (const [key, [values, visits]] of rows) {
+      this.q.set(key, values);
+      this.visits.set(key, visits);
     }
     return true;
+  }
+
+  /** The table is packed into flat arrays: a long run has hundreds of thousands of states. */
+  saveTrainingState() {
+    const keys = new Float64Array(this.q.size);
+    const q = new Float32Array(this.q.size * 4);
+    const visits = new Uint32Array(this.q.size * 4);
+    let i = 0;
+    for (const [key, values] of this.q) {
+      keys[i] = key;
+      q.set(values, i * 4);
+      const counts = this.visits.get(key);
+      if (counts) visits.set(counts, i * 4);
+      i += 1;
+    }
+    return {
+      algorithm: 'tabular' as const,
+      hyper: { ...this.hyper },
+      keys, q, visits,
+      pending: this.nStepBuffer.snapshot(),
+      loadedNumGhosts: this.loadedNumGhosts,
+      trainedNumGhosts: this.trainedNumGhosts,
+    };
+  }
+
+  /** Continue exactly from saveTrainingState(). */
+  restoreTrainingState(state: TabularTrainingState): void {
+    this.hyper = { ...state.hyper };
+    this.q.clear();
+    this.visits.clear();
+    state.keys.forEach((key, i) => {
+      this.q.set(key, state.q.slice(i * 4, i * 4 + 4));
+      this.visits.set(key, state.visits.slice(i * 4, i * 4 + 4));
+    });
+    this.nStepBuffer.restore(state.pending);
+    this.loadedNumGhosts = state.loadedNumGhosts;
+    this.trainedNumGhosts = state.trainedNumGhosts;
   }
 }

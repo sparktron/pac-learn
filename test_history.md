@@ -2362,6 +2362,80 @@ done
 scripts/planner-panel.sh "$O/bundled-none" policies/linear-endgame-seed31.json none 153000000 1000 2
 ```
 
+## 2026-12-23 — Opponent replays and mechanics
+
+[Review](CORE_REVIEW_2026-12-23.md) · master `e7f8755` plus review changes · Node 22.23.5.
+Classic board, 290 collectibles, one Pac, two ghosts, full starts, default speeds and tile rules, 1,000-step cap. Frozen greedy policies, random ties from `gameSeed ^ 0xE0A1`, 100 shared development games 153000000–153000099 per row and opponent. The 3,600 outcomes reuse those 100 seeds.
+
+| Classic control | Play set | Clears | Captures | Timeouts | Steps | Filter narrowed | Filter forced |
+|---|---|---:|---:|---:|---:|---:|---:|
+| All weights zero | none | 0 | 100 | 0 | 4,630 | 0 | 0 |
+| All weights zero | verified-endgame | 0 | 4 | 96 | 99,168 | 52,189 | 43,156 |
+| Bundle 31 | none | 0 | 100 | 0 | 1,253 | 0 | 0 |
+| Bundle 31 | verified-endgame | 100 | 0 | 0 | 50,612 | 22,165 | 17,221 |
+
+For the same bundle without filters, Heatmap had 3 clears and 97 captures, Hybrid had 100 captures. The ten Gate 1 policies were trained for 250k steps against Classic, default reward, alpha 0.02, gamma 0.997, target sync 2,000, n-step 1, clip 0, epsilon 0.30 × 0.9995 per episode with floor 0.05. No training or play filter. F0 uses nine features. F1 adds five search-derived inputs. Cells give clears / captures / timeouts.
+
+| Policy | Classic | Heatmap | Hybrid |
+|---|---:|---:|---:|
+| F0-31 | 35 / 65 / 0 | 80 / 20 / 0 | 37 / 63 / 0 |
+| F0-43 | 35 / 65 / 0 | 80 / 20 / 0 | 37 / 63 / 0 |
+| F0-59 | 35 / 65 / 0 | 80 / 20 / 0 | 37 / 63 / 0 |
+| F0-71 | 35 / 65 / 0 | 80 / 20 / 0 | 36 / 64 / 0 |
+| F0-89 | 35 / 65 / 0 | 80 / 20 / 0 | 37 / 63 / 0 |
+| F1-31 | 93 / 7 / 0 | 100 / 0 / 0 | 94 / 6 / 0 |
+| F1-43 | 80 / 20 / 0 | 95 / 2 / 3 | 90 / 10 / 0 |
+| F1-59 | 85 / 15 / 0 | 99 / 1 / 0 | 82 / 18 / 0 |
+| F1-71 | 95 / 5 / 0 | 100 / 0 / 0 | 94 / 6 / 0 |
+| F1-89 | 93 / 7 / 0 | 96 / 1 / 3 | 97 / 3 / 0 |
+
+| F1 minus F0 | Gained clears | Lost clears | Difference, percentage points | Paired 95% interval |
+|---|---:|---:|---:|---:|
+| Classic | 286 | 15 | +54.2 | +44.4 to +63.6 |
+| Heatmap | 95 | 5 | +18.0 | +10.6 to +26.0 |
+| Hybrid | 290 | 17 | +54.6 | +44.6 to +64.4 |
+
+For each opponent, sum the five paired clear-indicator differences per game seed. Draw 100 seed clusters with replacement from the sorted list using Python `random.Random(23).choices`, reinitializing per opponent. Divide each sum by five to obtain percentage points. Sort 10,000 estimates and take ranks 250 and 9,750 (one-based). Intervals condition on these policies and do not capture retraining variance or selection on this panel.
+
+Reproduce from the repo root using the local Gate 1 archives. Without those archives, omit the ten paths to replay just the bundled policy. The original training commands are in [the independence plan](ML_INDEPENDENCE_PLAN.md).
+
+```bash
+source scripts/lib/node22.sh
+out=$(mktemp -d)
+node_modules/.bin/vite-node scripts/review-opponents.ts -- \
+  bench-out/indep/gate1/f{0,1}-{31,43,59,71,89}/policy-latest.json > "$out/replays.jsonl"
+node_modules/.bin/vite-node scripts/review-opponents.ts -- zero > "$out/zero.jsonl"
+wc -l "$out"/*.jsonl
+```
+
+Local artifacts in `bench-out/review-20261223/` (ignored by Git) include 3,400 rows in `replays.jsonl`, 200 in `zero.jsonl`, `SHA256SUMS`, the 20k-step controller check in `compare.ts`, `compare.log` and `parity/`, and tabular merge/reload runs in `tabular/` and `reloaded/`. The seed-7 controller and bench matched nine weights, epsilon, 28 episode lengths and scores, 24 training wins and 5/5 assisted greedy wins at 1M (519.2 moves, 9,374.67 score). Smoke only. No tuning or default promotion.
+
+## 2026-12-25 — Paired legacy and strict rule replays
+
+Frozen Gate 1 F1 policies, Classic ghosts, all legal actions, 100 shared
+development games per training seed (153000000–153000099). `planner-eval.ts`
+uses ties from the game seed XOR `0xE0A1`. Cells give clears / captures /
+timeouts. Reproduce by passing each policy under
+`bench-out/indep/gate1/f1-<seed>/policy-latest.json` to
+`vite-node scripts/planner-eval.ts -- OUT POLICY none 153000000 100`.
+Add `--rules 2` for the strict run. Artifacts are in
+`/tmp/pac-phase2-rules.hIgUQF/`.
+
+| Training seed | Legacy v1 | Strict v2 |
+|---|---:|---:|
+| 31 | 93 / 7 / 0 | 90 / 10 / 0 |
+| 43 | 80 / 20 / 0 | 87 / 12 / 1 |
+| 59 | 85 / 15 / 0 | 83 / 17 / 0 |
+| 71 | 95 / 5 / 0 | 98 / 2 / 0 |
+| 89 | 93 / 7 / 0 | 94 / 6 / 0 |
+| Total | 446 / 54 / 0 | 452 / 47 / 1 |
+
+42 capture-to-clear, 36 clear-to-capture, one capture-to-timeout, and 421
+unchanged outcomes. No strict capture in this panel had zero pellets
+remaining. All 500 legacy F1 rows and 100 separate assisted bundled-policy
+rows matched the core review archives on seed, outcome, steps and pellets
+remaining. These are repeated development seeds and the combined rules change.
+
 ## 2026-12-29 — Independent play controls
 
 Current main checkout e7f8755 with local changes. Arm A from the observation-reuse worktree, 250k steps, training seeds 31/43/59/71/89. All legal moves, no escape inputs. Same 100 development seeds starting at 153000000 and tie seed XOR 0xE0A1. Cells are clears/captures/timeouts. First four columns of results count 500 plays each. The deterministic local rule with seeded ties runs once per board (100). Pellet-only repeats the same rule across all five members.

@@ -1,7 +1,8 @@
 /** Node-side fields for run manifests (see src/bench/manifest.ts). */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { EnvParams } from '../../src/env/environment';
 import { MAZES } from '../../src/mazes/mazes';
 import { canonicalJson, MANIFEST_SCHEMA, type GameRange, type RunManifest } from '../../src/bench/manifest';
@@ -45,6 +46,17 @@ export const codeProvenance = (): RunManifest['code'] => {
 };
 
 export const runtimeInfo = (): RunManifest['runtime'] => ({ node: process.version, platform: process.platform, arch: process.arch });
+
+/** Bind training to its implementation without including review notes or UI edits. */
+export const trainingCodeFingerprint = (): string => {
+  const root = new URL('../../', import.meta.url);
+  const sources = ['engine', 'env', 'ghosts', 'mazes', 'rl'].flatMap(dir =>
+    readdirSync(fileURLToPath(new URL(`src/${dir}/`, root)), { recursive: true, encoding: 'utf8' })
+      .filter(path => path.endsWith('.ts') && !path.endsWith('.test.ts'))
+      .map(path => `src/${dir}/${path}`));
+  const files = [...sources, 'scripts/overnight-bench.ts'].sort();
+  return sha256(canonicalJson(files.map(path => [path, sha256(readFileSync(new URL(path, root)))])));
+};
 
 /** The environment parameters and maze definition a run used, as one hash. */
 export const environmentInfo = (params: EnvParams): RunManifest['environment'] => {
