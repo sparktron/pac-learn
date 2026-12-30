@@ -45,14 +45,17 @@ This order supersedes the December 15 next steps. Retain the assisted default.
    - **Done:** 361,120 labelled states from A's own and label-guided games
      (183000000–183000999, split by game number; see the journal).
    - **On hold:** fitting one small risk model without escape inputs on them. Even
-     perfect labels leave A behind G, so do this only if G's escape search is too slow
-     in the browser. Judge it by full games on new seeds against A alone, A behind
+     perfect labels leave A behind G, and G's escape search is fast
+     enough in the browser (item 5). Judge it by full games on new seeds against A alone, A behind
      the escape filter and G alone. A's five policies play only three different ways.
-   - **Next:** confirm G against the current default on unused games (item 5).
 4. Only if justified, distill into a model without escape-search inputs.
    Report feature-assisted and search-independent results separately.
 5. Confirm one frozen challenger on unused games and check browser performance
    before promoting any recipe. All panels in the review are development data.
+   - **Done, not promoted:** G ties the default behind verified-endgame on 25,000 new
+     games (99.60% against 99.56%, +0.04 points, -0.11 to 0.19) with more captures (79
+     against 66). Without a filter it clears 98.65%, under the 99.5% target. Browser
+     p95 is 0.5 ms for both. Defaults unchanged (journal entry 2026-12-29).
 
 ## 2026-12-15 (later) — Next phase after the planner study
 

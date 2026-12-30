@@ -5069,3 +5069,78 @@ when calibrating. No default changed.
 
 **Lesson.** Collect states from the corrected policy as well as the original one: the
 correction changes which states are visited and how rare the useful ones are.
+
+## 2026-12-29 — Confirmation: arm G against the current default on unused games
+
+**Context.** G (escape depth input, endgame training filter, clip 100) is the research
+candidate, but every G result so far is on opened games. On the 153M panel the current
+recipe with G's exploration schedule (arm F) and G both cleared 4,990 of 5,000 behind the
+verified-endgame play filter, so a tie is the likely outcome.
+
+**Arms,** five training seeds (31, 43, 59, 71, 89), 250,000 steps each:
+
+- *Default*: today's bench defaults, retrained on current code. Incumbent.
+- *G*: the frozen phase 2B checkpoints.
+- *Default + depth*: today's bench defaults with `escapeFeatures=depth`. G was trained with
+  a per-step exploration schedule and split random streams that the app does not have, so
+  this is the recipe that would actually ship.
+
+**Games.** 5,000 new games from 184000000, the same for every policy. The panel is retired
+after this. All three play behind verified-endgame; G and default + depth also play unfiltered.
+
+**Pass rule, written before training the two default recipes and before any of these games
+ran.** Intervals are 95%, paired by training seed and game, resampled by game.
+
+1. *Better player:* with verified-endgame, the lower bound of the clear-rate difference
+   from the incumbent is above zero, and captures are no higher.
+2. *Same player with less assistance:* without a filter, at least 99.5% clears, no more
+   captures than the incumbent, and a lower bound above -0.5 points.
+3. Either way, browser p95 per move choice is below 16.7 ms.
+
+Defaults change only if default + depth meets 1 or 2, and 3. If only G passes, the
+exploration schedule must be ported to the app first. If neither passes, defaults stay.
+
+**Validation.** All ten new runs passed `check-run.ts`. The five default runs have exactly
+the weights of the December 15 runs, so current code still trains the same policies. The
+report found the same 5,000 games in every arm and matched every checkpoint to its run.
+Artifacts: `bench-out/confirm-184/` (report.md, eval, run, browser).
+
+**Result,** clears / captures / timeouts of 25,000, and the paired difference from the
+default in points:
+
+| Player | Result | Clear rate | Against default |
+|---|---:|---:|---:|
+| Default | 24,889 / 66 / 45 | 99.56% | |
+| G | 24,900 / 79 / 21 | 99.60% | +0.04 (-0.11 to 0.19) |
+| Default + depth | 24,886 / 90 / 24 | 99.54% | -0.01 (-0.22 to 0.18) |
+| G, no filter | 24,662 / 173 / 165 | 98.65% | -0.91 (-1.15 to -0.67) |
+| Default + depth, no filter | 24,635 / 211 / 154 | 98.54% | -1.02 (-1.30 to -0.74) |
+
+Browser time per move choice behind verified-endgame, on shared states: p95 0.45-0.50 ms,
+p99 2.5-2.8 ms, slowest 5.0 ms, with no measurable difference between the three. Without a
+filter, one choice takes 4.6-6.3 microseconds on average for the default inputs and 6.0-7.6
+with depth.
+
+**Rule.** 1 fails: both lower bounds are below zero and captures are higher. 2 fails: clears
+are under 99.5%, captures higher and the lower bounds below -0.5. 3 passes.
+
+**Failures and surprises.**
+
+- The depth input trades timeouts for captures: about half the timeouts, more captures.
+- G unfiltered was 98.8% on the opened panel and 98.65% here, so that result held up.
+- The default clears 99.56% on this larger panel, below the 99.7-99.8% of the earlier
+  1,000-game panels.
+- The policies are not five independent samples. Default seeds 31, 43 and 59 have the same
+  totals but play differently; two G seeds play all 5,000 games identically.
+- The games took 80 minutes, not the 12-15 estimated from a 100-game smoke test.
+
+**Limitations.** Intervals resample games, not training runs. Browser timing used the
+seed-31 policies and 14 to 15 games per arm. It covers the move choice only, not a full
+watch frame, which would matter only for a promotion.
+
+**Decision.** Defaults stay unchanged in the app and the bench. G remains the best player
+without a filter. Its speed is not a problem, so the search-free risk model stays on hold.
+The 184000000-184004999 panel is now opened.
+
+**Lesson.** Behind a strong play filter, better weights barely show. Gains there have to
+come from the filter itself or from the losses it still allows.

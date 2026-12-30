@@ -2556,3 +2556,41 @@ node node_modules/vite-node/dist/cli.mjs scripts/collect-risk-data.ts -- \
   bench-out/arms-2b/250k/A-31/policy-latest.json bench-out/risk-data-a/A-31-own-183000000.jsonl 183000000 100 8 20
 python3 scripts/risk-data-check.py bench-out/risk-data-a 183000000 1000
 ```
+
+## 2026-12-29 — Confirmation of arm G against the default (184000000–184004999)
+
+Clears / captures / timeouts per training seed, 5,000 games each. The panel is now opened.
+
+| Player | 31 | 43 | 59 | 71 | 89 |
+|---|---:|---:|---:|---:|---:|
+| Default, verified-endgame | 4979/13/8 | 4979/13/8 | 4979/13/8 | 4985/11/4 | 4967/16/17 |
+| G, verified-endgame | 4976/19/5 | 4981/15/4 | 4981/15/4 | 4981/15/4 | 4981/15/4 |
+| Default + depth, verified-endgame | 4981/15/4 | 4977/18/5 | 4977/18/5 | 4974/21/5 | 4977/18/5 |
+| G, no filter | 4933/37/30 | 4929/36/35 | 4937/32/31 | 4931/35/34 | 4932/33/35 |
+| Default + depth, no filter | 4944/25/31 | 4919/51/30 | 4928/44/28 | 4927/37/36 | 4917/54/29 |
+
+Paired games won / lost against the default: G 84/73, default + depth 99/102, G without a
+filter 93/320, default + depth without a filter 99/353. With the filter, 58 distinct games
+were lost by at least one default policy (37 by one, 10 by three, 11 by four, none by all
+five) and 41 by at least one G policy (22 by one, 17 by four, 2 by all five).
+
+Browser move choice, seed-31 policies. Each row is one run in which the named policy drives
+and all three are timed on its states. Mean/p50/p95/p99/max.
+
+| Filter | Driver | Default | G | Default + depth |
+|---|---|---:|---:|---:|
+| verified-endgame, µs | Default | 155/0/500/2800/5000 | 164/50/500/2800/4500 | 157/50/500/2800/3950 |
+| verified-endgame, µs | G | 150/0/450/2700/4100 | 144/50/450/2500/4250 | 152/50/450/2750/4700 |
+| verified-endgame, µs | Default + depth | 141/0/450/2650/4700 | 144/50/450/2750/4550 | 142/50/500/2600/4350 |
+| none, µs | Default + depth | 4.7/3.1/17.2/37.5/56.3 | 6.1/4.7/18.8/40.6/59.4 | 6.1/4.7/18.8/39.1/59.4 |
+| none, µs | G | 6.3/3.1/31.3/57.8/65.6 | 7.6/4.7/32.8/59.4/67.2 | 7.6/4.7/32.8/59.4/67.2 |
+| none, µs | Default + depth | 4.6/3.1/15.6/51.6/70.3 | 6.0/3.1/17.2/54.7/71.9 | 6.1/3.1/18.7/54.7/71.9 |
+
+```bash
+source scripts/lib/node22.sh
+# escapeFeatures=0 for the default, depth for default + depth
+node node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- escapeFeatures=depth seed=31 \
+  trainingSteps=250000 evalEvery=0 snapshotEvery=0 outDir=bench-out/confirm-184/run/depth-31
+scripts/planner-panel.sh bench-out/confirm-184/eval/depth-ve-31 \
+  bench-out/confirm-184/run/depth-31/policy-latest.json verified-endgame 184000000 5000 5
+```
