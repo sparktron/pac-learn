@@ -28,6 +28,15 @@
  *   alpha=<f>              learning rate (default: 0.1 tabular, 0.02 linear)
  *   gamma=<f>              discount factor (default: 0.99)
  *   eps=<f>                starting epsilon (default: 0.5 tabular, 0.3 linear)
+ *   epsSteps=<n>           replace the per-episode decay with a schedule in
+ *                          environment steps: ε falls exponentially from eps
+ *                          to epsEnd at step n, continues, and stops at
+ *                          epsMin. Runs whose episodes differ in length then
+ *                          share the same requested rate (omit to disable).
+ *   epsEnd=<f>             ε at step epsSteps (required with epsSteps)
+ *   splitStreams=<0|1>     draw episode seeds from their own random stream, so
+ *                          runs with one seed play the same boards whatever
+ *                          their exploration draws (default: 0 = one stream)
  *   epsDecay=<f>           per-episode epsilon decay (default: 0.999997
  *                          tabular, 0.9995 linear)
  *   epsMin=<f>             epsilon floor (default: 0.20 tabular, 0.05 linear)
@@ -294,7 +303,9 @@ const epsilon      = num('eps', hyperDefaults.epsilon);
 // ~120k episodes — the Q-table only had 54k states at that point (vs 253k at
 // end of run), so the agent locked into a near-greedy policy on an undertrained
 // table and plateaued for the remaining 880k episodes.
-const epsilonDecay = num('epsDecay', hyperDefaults.epsilonDecay);
+const epsSteps = num('epsSteps', 0);
+const epsEnd = num('epsEnd', 0);
+const epsilonDecay = epsSteps > 0 ? 1 : num('epsDecay', hyperDefaults.epsilonDecay);
 // 0.20 floor keeps enough exploration to discover new states throughout a run.
 // Prior 0.15 was too low — Q-table was still growing at 1M episodes with
 // near-zero exploration, meaning the agent spent most of the run re-exploiting
@@ -317,6 +328,19 @@ const endgameBucketThreshold = num(
 const epsilonMinDecay = num('epsMinDecay', 1);
 const epsilonMinFloor = num('epsMinFloor', epsilonMin);
 const seed         = num('seed', DEFAULT_TRAINING_PRESET.seed);
+if (args.has('epsSteps') || args.has('epsEnd')) {
+  if (!Number.isSafeInteger(epsSteps) || epsSteps <= 0 || !(epsEnd > 0 && epsEnd <= epsilon && epsilon <= 1)
+      || epsilonMin < 0 || epsilonMin > epsEnd || args.has('epsDecay') || args.has('epsMinDecay')) {
+    throw new Error('Use positive integer epsSteps with 0 < epsEnd <= eps <= 1 and 0 <= epsMin <= epsEnd, without epsDecay or epsMinDecay');
+  }
+}
+const splitFlag = arg('splitStreams', '0');
+if (splitFlag !== '0' && splitFlag !== '1') throw new Error('splitStreams must be 0 or 1');
+const splitStreams = splitFlag === '1';
+const experimentSettings = {
+  ...(epsSteps > 0 ? { epsSteps, epsEnd } : {}),
+  ...(splitStreams ? { splitStreams } : {}),
+};
 const loadPath     = args.get('loadPolicy');
 const outDir       = resolve(arg('outDir', './bench-out'));
 const reportEvery  = num('reportEvery', 60);
@@ -449,7 +473,9 @@ env.setParams({
   escapeFeatures,
 });
 const rng = new SeededRng(seed);
-initializeTrainingEpisode(env, seed, rng, endgameCurriculum);
+const episodeRng = splitStreams ? new SeededRng(seed ^ 0x5EED) : rng;
+const exploration = { requested: 0, random: 0, randomChoice: 0, singleCandidate: 0 };
+initializeTrainingEpisode(env, seed, episodeRng, endgameCurriculum);
 
 // Instantiate appropriate agent type
 type Agent = QLearningAgent | LinearQLearningAgent;
@@ -571,7 +597,7 @@ const getAgentSize = (): number => {
   }
 };
 
-const runConfig = () => ({ algorithm, trainActions: actionSets.train, playActions: actionSets.play, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) });
+const runConfig = () => ({ ...experimentSettings, algorithm, trainActions: actionSets.train, playActions: actionSets.play, routeGuard, routePlanner: plannerName, playPlanner: playPlannerName, tdClip, corridorExitFeature, escapeFeatures, evalCaptureAudit, preset: presetName, ghosts: numGhosts, pacRegionGrid, maxSteps, ghostSpeed, capture: captureRules, powerPellets, illegalMove, reward: preset, alpha, gamma, nStep, eps: epsilon, epsDecay: epsilonDecay, epsMin: epsilonMin, seed, trainingStepLimit: Number.isFinite(trainingStepLimit) ? trainingStepLimit : null, endgameCurriculum, endgameEpsilon, endgameBucketThreshold, evalEpisodes, evalPanels, ...(algorithm === 'linear' ? { targetSyncSteps } : { epsilonMinDecay, epsilonMinFloor }) });
 
 const writeManifest = (reason: string): void => {
   if (!lastPolicy) return;
@@ -593,6 +619,13 @@ const writeSummary = (reason: string): void => {
     elapsedSec: (Date.now() - startedAt) / 1000,
     episodes,
     totalSteps,
+    exploration: exploration && totalSteps > 0 ? {
+      ...exploration,
+      requestedFraction: exploration.requested / totalSteps,
+      randomFraction: exploration.random / totalSteps,
+      randomChoiceFraction: exploration.randomChoice / totalSteps,
+      singleCandidateFraction: exploration.singleCandidate / totalSteps,
+    } : null,
     finalGreedyEval: panelWinRates.length === 0 ? null : {
       gamesPerPanel: evalEpisodes,
       meanWinRate: panelWinRates.reduce((total, rate) => total + rate, 0) / panelWinRates.length,
@@ -711,6 +744,7 @@ const stepOnce = (): boolean => {
   const obs = env.observe();
   const legal = policyActions(env, agent);
   const randomDraws: number[] = [];
+  if (epsSteps > 0) agent.hyper.epsilon = Math.max(epsilonMin, epsilon * (epsEnd / epsilon) ** (totalSteps / epsSteps));
   const epsForDecision = effectiveEpsilon(obs);
   const action = agent.act(obs, legal, () => {
     const v = rng.next();
@@ -724,6 +758,14 @@ const stepOnce = (): boolean => {
     : null;
   const nearestPellet = diagnosticLog ? nearestPelletDistance() : null;
   const actionSource = epsForDecision > 0 && (randomDraws[0] ?? 1) < epsForDecision ? 'random' : 'policy';
+  if (exploration) {
+    exploration.requested += epsForDecision;
+    if (legal.length === 1) exploration.singleCandidate += 1;
+    if (actionSource === 'random') {
+      exploration.random += 1;
+      if (legal.length > 1) exploration.randomChoice += 1;
+    }
+  }
   const res = env.step(action);
   const nextLegal = res.done ? [] : policyActions(env, agent);
   agent.update(obs, action, res.reward, res.obs, res.done, nextLegal, tdClip);
@@ -771,7 +813,7 @@ const stepOnce = (): boolean => {
       `${episodes},${score},${length},${agent.hyper.epsilon.toFixed(6)},${getAgentSize()},${sps.toFixed(0)},${pelletsLeft},${termReason}\n`,
     );
     episodeStartedAt = Date.now();
-    initializeTrainingEpisode(env, rng.int(1_000_000), rng, endgameCurriculum);
+    initializeTrainingEpisode(env, episodeRng.int(1_000_000), episodeRng, endgameCurriculum);
     if (diagnosticLog) {
       writeFileSync(diagnosticLogPath, `${diagnosticLines.join('\n')}\n`);
       console.log(`[diagnostic] wrote ${diagnosticLogPath}`);

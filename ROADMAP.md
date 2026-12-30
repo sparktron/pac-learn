@@ -3,8 +3,8 @@
 ## 2026-12-29 — Independent play against ghosts
 
 [Learning review](LEARNING_REVIEW_2026-12-29.md). Keep the assisted reference.
-First compare all-legal reward-only learning against frozen A and the fixed
-local avoidance rule under strict v2. Test heading, local geometry and timer
+Fresh strict v2 A cleared 69/200 versus 68/200 for the fixed rule on the
+shared development panel. Next test heading, local geometry and timer
 inputs before adding offline risk supervision. Confirm on unused games before
 changing defaults or training adaptive ghosts.
 

@@ -2384,3 +2384,20 @@ node_modules/.bin/vite-node scripts/review-natural.ts -- .claude/worktrees/obser
 ```
 
 Local evidence under `bench-out/natural-20261229/` includes protocol.txt, rows.jsonl (first 12,000), controls.jsonl (repeat plus 600 local controls), summary.txt and full.log. The repeat matched every original row. Count those games once.
+
+## 2026-12-29 — Fresh strict v2 baseline for independent play
+
+Run scripts/overnight-bench.ts via vite-node with seed per row and
+`rulesVersion=2 trainingSteps=250000 epsSteps=250000 epsEnd=0.07 eps=0.30 epsMin=0.05 splitStreams=1 trainActions=none playActions=none tdClip=0 evalPanels=153000000 evalEpisodes=200 evalEvery=999999 snapshotEvery=0`.
+Two Classic ghosts, default rewards, nine inputs. Development panel 153000000–153000199.
+
+| Seed | Random branch % | Single candidate | Clears | Captures | Timeouts |
+|---|---:|---:|---:|---:|---:|
+|31|15.8728|206|69|131|0|
+|43|15.6692|206|69|131|0|
+|59|15.8232|215|69|131|0|
+|71|15.7632|210|69|131|0|
+|89|15.7608|186|69|131|0|
+|Fixed local rule|—|—|68|132|0|
+
+Each learned policy gained three boards and lost two against the rule. Each had identical per-board outcome, length and pellets remaining to seed 31. Artifacts in bench-out/natural-strict-1798601633/full, with compare.ts and rows.jsonl in its parent.

@@ -4383,3 +4383,11 @@ tests.
 **Result.** Both ablations cost over 30 points on Classic. The follow-up prediction failed. The learned mean trailed the control by 2.4 points on v1 and 2.2 on v2. Both intervals include zero. Heatmap v1 showed the largest deficit. This panel was reused and the tree dirty.
 
 **Decision and lesson.** Freeze the rule as a baseline and test motion-aware learning on all legal actions. No defaults changed. Removing an input demonstrates dependence on that input. A matched fixed rule tests what fitting its weight contributed.
+
+## 2026-12-29 — Match exploration across strict rule training runs
+
+**Hypothesis.** Fresh strict v2 training with matched exploration can clear at least two percentage points more development games than the fixed rule. Ported the optional step schedule and separate episode RNG from the observation-reuse worktree to the strict bench. Included settings in recipe validation and saved RNG and exploration counts for exact resumes. Defaults remain episode based.
+
+**Validation.** See test_history.md for flags and bench-out/natural-strict-1798601633 for artifacts. The 50k smoke runs for 31, 43 and 89 requested 26.03% exploration. Setting evalEvery=0 suppressed final evaluation as well, so five fresh 250k runs used a cadence above the episode count. Typecheck, lint and 469 tests passed, including a mid-game split at 1,501 steps resumed to 4,600.
+
+**Result and decision.** Every policy cleared 69/200 versus 68/200 for the rule on the shared open panel. The gain of 0.5 points misses the target. Identical results across seeds make pooling misleading. Keep the baseline and next test observable motion and geometry with the schedule held fixed. No production changes.
