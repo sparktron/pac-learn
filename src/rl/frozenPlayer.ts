@@ -4,6 +4,7 @@ import { correctedDecision, loadAgent, type Head } from './lookahead';
 import type { SerializedLinearPolicy } from './linearQlearning';
 import { LINEAR_HYPER_DEFAULTS } from './hyperDefaults';
 import frozen from './frozenLookahead.json';
+import { STRICT_RULES_VERSION } from '../env/rulesVersion';
 
 // Restrict the player to the measured dynamics and feature schema. Reward
 // settings do not affect inference or the survival/pellet ranking.
@@ -19,6 +20,7 @@ export function incompatibleLookahead(params: EnvParams): string[] {
     params[key as keyof typeof validated] !== validated[key as keyof typeof validated])
     .map(key => key + '=' + String(validated[key as keyof typeof validated]));
   if (params.corridorExitFeature) differences.push('corridorExitFeature');
+  if (params.rulesVersion === STRICT_RULES_VERSION) differences.push('rulesVersion=1');
   if (params.ghostPersonalities.some((p, i) => p !== undefined && p !== i % 4)) differences.push('ghostPersonalities');
   if (Object.values(params.ghostAITypes ?? {}).some(t => t !== undefined && t !== 'classic')) differences.push('ghostAITypes');
   return differences;

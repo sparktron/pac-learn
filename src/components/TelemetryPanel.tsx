@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { EnvParams } from '../env/environment';
 import { movingAverage, buildSparkPath, computeDelta, fmtNum } from '../uiHelpers';
 
 type TimeRange = 120 | 500 | 0;
@@ -52,6 +53,10 @@ export interface TelemetryPanelProps {
   epsilons: number[];
   curEpsilon: number;
   trainingWins: number;
+  statsSegment: number;
+  activeParams: EnvParams;
+  actionSummary: string;
+  hasPendingParams: boolean;
   greedyEval: { wins: number; games: number; episode: number; captures: number; timeouts: number } | null;
   onEvaluate: () => void;
   timeRange: TimeRange;
@@ -62,14 +67,15 @@ export interface TelemetryPanelProps {
  * Telemetry column (A5 slice 4a): the four training sparklines + the time-range
  * selector. Pure presentation — it derives the 20-ep moving average and the
  * time-window slice from the raw stat arrays it's handed. The arrays are mutated
- * in place by the trainer, so memoization is keyed on `.length` (the only thing
- * that actually moves), matching the original App behavior.
+ * in place by the trainer, so memoization tracks both episode count and segment.
  */
 export function TelemetryPanel({
-  scores, lengths, epsilons, curEpsilon, trainingWins, greedyEval, onEvaluate, timeRange, setTimeRange,
+  scores, lengths, epsilons, curEpsilon, trainingWins, statsSegment, activeParams, actionSummary,
+  hasPendingParams, greedyEval, onEvaluate, timeRange, setTimeRange,
 }: TelemetryPanelProps): JSX.Element {
+  // In-place appends and same-length segment changes both invalidate the chart.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const movAvg = useMemo(() => movingAverage(scores, 20), [scores.length]);
+  const movAvg = useMemo(() => movingAverage(scores, 20), [scores, scores.length, statsSegment]);
   const slice = (vals: number[]): number[] => (timeRange === 0 ? vals : vals.slice(-timeRange));
 
   return (
@@ -93,6 +99,9 @@ export function TelemetryPanel({
 
       <div className="chart-stack">
         <div className="chart-card">
+          <div>Segment {statsSegment} · {activeParams.ghostAIType} · {activeParams.numGhosts} ghosts at speed {activeParams.ghostSpeed}</div>
+          <div>{actionSummary}</div>
+          {hasPendingParams && <div>Changes queued for the next board. Reset to apply now.</div>}
           <div>Exploratory training wins {trainingWins}/{scores.length}</div>
           {greedyEval && (
             <>

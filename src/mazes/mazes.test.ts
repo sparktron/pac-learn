@@ -1,7 +1,30 @@
 import { describe, expect, test } from 'vitest';
-import { generateMaze, MAZES, STATIC_MAZES, validateMaze } from './mazes';
+import { generateMaze, MAZES, mazeGeometryFingerprint, STATIC_MAZES, validateMaze } from './mazes';
 
 describe('maze generation', () => {
+  test('fingerprints gameplay geometry independently of display metadata', () => {
+    const maze = generateMaze(102);
+    const original = mazeGeometryFingerprint(maze);
+    expect(mazeGeometryFingerprint(generateMaze(102))).toBe(original);
+    expect(mazeGeometryFingerprint({ ...maze, name: 'Renamed', wallColor: 'red' })).toBe(original);
+    expect(mazeGeometryFingerprint({ ...maze, verticalTunnel: !maze.verticalTunnel })).not.toBe(original);
+    expect(mazeGeometryFingerprint({ ...maze, ghostStarts: [...maze.ghostStarts].reverse() })).not.toBe(original);
+    expect(mazeGeometryFingerprint({ ...maze, powerPelletPositions: [] })).not.toBe(original);
+    const changed = structuredClone(maze);
+    changed.grid[0][0] = (changed.grid[0][0] + 1) % 2;
+    expect(mazeGeometryFingerprint(changed)).not.toBe(original);
+  });
+  test('rejects a route through the pen but accepts routes through tunnel mouths', () => {
+    const maze = { ...generateMaze(100), grid: [[1, 0, 2, 0, 1]],
+      pacStart: { x: 1, y: 0 }, ghostStarts: [{ x: 2, y: 0 }],
+      ghostHouseExit: { x: 1, y: 0 }, powerPelletPositions: [] };
+    expect(validateMaze(maze)).toContainEqual(expect.stringContaining('unreachable'));
+    expect(validateMaze({ ...maze, grid: [[0, 0, 2, 0, 0]] })).toEqual([]);
+    for (let seed = 100; seed < 200; seed++) {
+      expect(validateMaze(generateMaze(seed)), 'seed ' + seed).toEqual([]);
+    }
+  });
+
   test('generates valid maze with correct dimensions', () => {
     const maze = generateMaze(100, 21, 15);
     expect(maze.grid).toHaveLength(15);

@@ -49,6 +49,8 @@ import { type Action, ACTIONS, DIRECTIONS, DIR_VEC, reverseAction } from '../eng
 import type { GreedyTieBreak } from './qlearning';
 import { fromLegacy, isActionSet, NO_ACTION_FILTER, type ActionSet, type ActionSets } from './actionSets';
 import { NStepReturnBuffer, type NStepTransition } from './nStep';
+import { mazeFingerprint, policyMazeProblem } from '../mazes/mazes';
+import { ENV_RULES_VERSION, isRulesVersion, type RulesVersion } from '../env/rulesVersion';
 
 export interface LinearQHyperParams {
   alpha: number;        // Learning rate for weight updates
@@ -91,6 +93,8 @@ export interface SerializedLinearPolicy {
    *  environment must then set `escapeFeatures`. Absent: false. */
   escapeFeatures?: boolean;
   mazeId: string;
+  mazeFingerprint?: string;
+  rulesVersion?: number;
   timestamp: string;
   numGhostsEncoded: number;
   version: number; // Feature schema version, bump if features change
@@ -132,13 +136,13 @@ const WALL_BIT_FOR_ACTION = [0, 2, 3, 1];
 // Bumped 5→6 (2026-07-29): nearestPelletDir now resolves far reachable pellets
 // instead of returning sentinel 4, changing feature 2's meaning. Five-seed,
 // four-panel confirmation: 33.72–36.79% mean greedy wins versus 27.75% bounded.
-const FEATURE_SCHEMA_VERSION = 6;
-const CORRIDOR_FEATURE_SCHEMA_VERSION = 7;
+export const FEATURE_SCHEMA_VERSION = 6;
+export const CORRIDOR_FEATURE_SCHEMA_VERSION = 7;
 // Optional escape-route features (ML_INDEPENDENCE_PLAN §1, Dec 2026) append
 // ESCAPE_FEATURES_PER_ACTION values after the base (and corridor) features.
 // The default schema stays 6, so existing policies load unchanged.
-const ESCAPE_FEATURE_SCHEMA_VERSION = 8;
-const CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION = 9;
+export const ESCAPE_FEATURE_SCHEMA_VERSION = 8;
+export const CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION = 9;
 const CORRIDOR_MARGIN_SCALE = 12;
 
 // D5.8: normalization constants. Linear FA + bootstrapping + off-policy is the
@@ -236,6 +240,10 @@ export function extractFeatures(obs: Observation, action: Action, corridorExitFe
 export function featureCount(corridorExitFeature = false, escapeFeatures = false): number {
   return NUM_FEATURES + Number(corridorExitFeature) + (escapeFeatures ? ESCAPE_FEATURES_PER_ACTION : 0);
 }
+
+/** Everything a linear agent needs to continue training exactly. A policy file
+ *  holds only the weights and settings, so loading one is a warm start. */
+export type LinearTrainingState = ReturnType<LinearQLearningAgent['saveTrainingState']>;
 
 export class LinearQLearningAgent {
   /**
@@ -493,13 +501,15 @@ export class LinearQLearningAgent {
     return this.corridorExitFeature ? CORRIDOR_FEATURE_SCHEMA_VERSION : FEATURE_SCHEMA_VERSION;
   }
 
-  serialize(mazeId: string, numGhostsEncoded: number): SerializedLinearPolicy {
+  serialize(mazeId: string, numGhostsEncoded: number, rulesVersion: RulesVersion = ENV_RULES_VERSION): SerializedLinearPolicy {
     return {
       algorithm: 'linear-qlearning',
       trainActions: this.trainActions,
       playActions: this.playActions,
       ...(this.escapeFeatures ? { escapeFeatures: true } : {}),
       mazeId,
+      mazeFingerprint: mazeFingerprint(mazeId),
+      rulesVersion,
       timestamp: new Date().toISOString(),
       numGhostsEncoded: this.trainedNumGhosts ?? numGhostsEncoded,
       version: this.featureSchemaVersion,
@@ -510,9 +520,12 @@ export class LinearQLearningAgent {
 
   /** Load a compatible policy. Returns false when its feature/environment
    *  metadata cannot be used by the current agent. */
-  load(data: SerializedLinearPolicy, currentNumGhosts?: number): boolean {
+  load(data: SerializedLinearPolicy, currentNumGhosts?: number, allowTransfer = false, rulesVersion: RulesVersion = ENV_RULES_VERSION): boolean {
     const actions = loadedActionSets(data);
     if (!actions
+      || policyMazeProblem(data, allowTransfer)
+      || (data.rulesVersion !== undefined && !isRulesVersion(data.rulesVersion))
+      || (!allowTransfer && (data.rulesVersion ?? ENV_RULES_VERSION) !== rulesVersion)
       || (data.escapeFeatures ?? false) !== this.escapeFeatures
       || data.version !== this.featureSchemaVersion
       || (currentNumGhosts !== undefined && data.numGhostsEncoded !== undefined
@@ -528,6 +541,7 @@ export class LinearQLearningAgent {
     const hyper = data.hyper;
     if (!hyper || typeof hyper !== 'object' || Array.isArray(hyper)
       || ![hyper.alpha, hyper.gamma, hyper.epsilon, hyper.epsilonDecay, hyper.epsilonMin].every(Number.isFinite)
+      || (hyper.nStep !== undefined && (!Number.isInteger(hyper.nStep) || hyper.nStep < 1))
       || Object.values(hyper).some((value) => value !== undefined && !Number.isFinite(value))) {
       return false;
     }
@@ -546,12 +560,44 @@ export class LinearQLearningAgent {
     this.trainedNumGhosts = data.numGhostsEncoded ?? null;
     this.w.set(weights);
     this.discardPendingTransitions();
-    // D9: the target isn't serialized — resync it to the loaded weights so
-    // resumed training starts from "just synced" instead of a stale/zero
-    // target fighting the freshly-loaded online weights.
+    // D9: a policy file has no target weights, so loading one is a warm start:
+    // sync the target to the loaded weights rather than leave a stale/zero
+    // target fighting them. restoreTrainingState() keeps the real target.
     this.wTarget.set(this.w);
     this.stepsSinceSync = 0;
     return true;
+  }
+
+  saveTrainingState() {
+    return {
+      algorithm: 'linear' as const,
+      version: this.featureSchemaVersion,
+      hyper: { ...this.hyper },
+      w: this.w.slice(),
+      wTarget: this.wTarget.slice(),
+      stepsSinceSync: this.stepsSinceSync,
+      pending: this.nStepBuffer.snapshot(),
+      trainActions: this.trainActions,
+      playActions: this.playActions,
+      loadedNumGhosts: this.loadedNumGhosts,
+      trainedNumGhosts: this.trainedNumGhosts,
+    };
+  }
+
+  /** Continue exactly from saveTrainingState(). Throws when the features differ. */
+  restoreTrainingState(state: LinearTrainingState): void {
+    if (state.version !== this.featureSchemaVersion || state.w.length !== this.w.length) {
+      throw new Error(`training state has feature schema ${state.version}; this agent uses ${this.featureSchemaVersion}`);
+    }
+    this.hyper = { ...state.hyper };
+    this.w.set(state.w);
+    this.wTarget.set(state.wTarget);
+    this.stepsSinceSync = state.stepsSinceSync;
+    this.nStepBuffer.restore(state.pending);
+    this.trainActions = state.trainActions;
+    this.playActions = state.playActions;
+    this.loadedNumGhosts = state.loadedNumGhosts;
+    this.trainedNumGhosts = state.trainedNumGhosts;
   }
 }
 

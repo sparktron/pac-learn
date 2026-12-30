@@ -5,6 +5,16 @@ import { sampleFutures, search } from '../../scripts/teacher';
 import { LinearQLearningAgent } from '../rl/linearQlearning';
 
 describe('simulator fork', () => {
+  it('isolates planner counters from live telemetry on both fork paths', () => {
+    const live = new PacmanEnvironment();
+    live.reset(7);
+    for (const branch of [live.fork(), live.plannerFork(7)]) {
+      branch.getRouteActions('endgame');
+      expect(branch.routeStats.decisions).toBe(1);
+      expect(live.routeStats.decisions).toBe(0);
+    }
+  });
+
   it.each([101,102,103,104])('matches transitions to termination and isolates sibling writes (%i)', seed => {
     const live = new PacmanEnvironment(), control = new PacmanEnvironment();
     for (const e of [live, control]) {

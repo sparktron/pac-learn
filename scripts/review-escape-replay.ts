@@ -59,7 +59,7 @@ for (const row of rows) {
     }
     const result = env.step(action);
     obs = result.obs;
-    const outcome = result.info.captured ? 'capture' : result.info.pelletsLeft === 0 ? 'clear' : 'timeout';
+    const { outcome } = result;
     if (result.done !== (remaining === 1) || (result.done && (row.outcome !== outcome || row.left !== result.info.pelletsLeft))) {
       throw Error(`Replay mismatch on game ${row.seed}`);
     }

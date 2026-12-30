@@ -15,17 +15,25 @@ import { supportsRouteGuard } from '../src/env/escapeRoutes';
 import { isRoutePlanner, STALL, SURVIVAL } from '../src/env/survivalPlanner';
 import { assertClean, checkGameSeeds } from '../src/bench/integrity';
 import { LINEAR_HYPER_DEFAULTS } from '../src/rl/hyperDefaults';
-import { LinearQLearningAgent, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
+import { buildLinearAgent, preparePolicyEnv } from '../src/rl/policySchema';
+import { ENV_RULES_VERSION, isRulesVersion, type RulesVersion } from '../src/env/rulesVersion';
 import { buildManifest, codeProvenance, environmentInfo, gameRange, sha256 } from './lib/provenance';
 
 // Experiment overrides: --survival mode,depth,samples,budget[,radius]  --stall steps
 const argv = process.argv.slice(2);
+let rulesOverride: RulesVersion | undefined;
 for (let i = argv.length - 2; i >= 0; i--) {
   if (argv[i] === '--survival') {
     const [mode, depth, samples, budget, radius = '0'] = argv[i + 1].split(',');
     Object.assign(SURVIVAL, { mode, depth: Number(depth), samples: Number(samples), budget: Number(budget), radius: Number(radius) });
     argv.splice(i, 2);
   } else if (argv[i] === '--stall') { STALL.steps = Number(argv[i + 1]); argv.splice(i, 2); }
+  else if (argv[i] === '--rules') {
+    const version = Number(argv[i + 1]);
+    if (!isRulesVersion(version)) throw new Error('--rules must be 1 or 2');
+    rulesOverride = version;
+    argv.splice(i, 2);
+  }
 }
 const [output, policyPath, planner, baseArg, gamesArg, ...extra] = argv;
 const base = Number(baseArg), games = Number(gamesArg);
@@ -37,12 +45,13 @@ assertClean(checkGameSeeds(seeds, 'game seeds'), 'planner-eval');
 codeProvenance(); // snapshot the code this process loaded, before the games run
 
 const policyText = readFileSync(policyPath, 'utf8');
-const file: SerializedLinearPolicy = JSON.parse(policyText);
+const loaded = buildLinearAgent(JSON.parse(policyText), { hyper: LINEAR_HYPER_DEFAULTS });
 const env = new PacmanEnvironment();
-if (file.escapeFeatures) env.setParams({ escapeFeatures: true });
-if (!supportsRouteGuard(env.params)) throw new Error('Unsupported environment');
-const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, false, undefined, file.escapeFeatures === true);
-if (file.algorithm !== 'linear-qlearning' || !agent.load(file, 2)) throw new Error('Incompatible policy ' + policyPath);
+const rulesVersion = rulesOverride ?? loaded.schema.rulesVersion;
+if (rulesVersion !== ENV_RULES_VERSION) env.setParams({ rulesVersion });
+preparePolicyEnv(env, loaded, rulesOverride !== undefined);
+if (planner !== 'none' && !supportsRouteGuard(env.params)) throw new Error('Route planner is unsupported for these rules and settings');
+const { agent } = loaded;
 
 const BUCKET_US = 10, BUCKETS = 2000;
 const hist = new Array<number>(BUCKETS + 1).fill(0);
@@ -62,10 +71,9 @@ for (const seed of seeds) {
     hist[Math.min(BUCKETS, Math.floor(us / BUCKET_US))]++;
     if (us > maxUs) maxUs = us;
     decisions++; totalUs += us;
-    const { done, info } = env.step(action);
+    const { outcome, info } = env.step(action);
     maxGap = Math.max(maxGap, env.stepCount - env.lastPelletStep);
-    if (!done) continue;
-    const outcome = info.captured ? 'capture' : info.pelletsLeft === 0 ? 'clear' : 'timeout';
+    if (outcome === null) continue;
     rows.push({ seed, outcome, steps: info.step, left: info.pelletsLeft, lastPellet: env.lastPelletStep,
       maxGap, searches: env.routeStats.searches, nodes: env.routeStats.nodes });
     break;
@@ -80,8 +88,8 @@ const summary = {
 };
 console.log(JSON.stringify(summary));
 const manifest = buildManifest({
-  kind: 'eval', environment: environmentInfo(env.params), featureSchema: file.version,
-  config: { planner, survival: { ...SURVIVAL }, stallSteps: STALL.steps, ties: 'SeededRng(gameSeed ^ 0xE0A1)', policyActions: 'greedy' },
+  kind: 'eval', environment: environmentInfo(env.params), featureSchema: loaded.schema.version,
+  config: { planner, ...(rulesVersion === ENV_RULES_VERSION ? {} : { rulesVersion }), survival: { ...SURVIVAL }, stallSteps: STALL.steps, ties: 'SeededRng(gameSeed ^ 0xE0A1)', policyActions: 'greedy' },
   seed: null, games: gameRange(seeds), checkpoint: { path: policyPath, sha256: sha256(policyText) },
 });
 writeFileSync(output, JSON.stringify({ summary, manifest, latency: { bucketUs: BUCKET_US, hist, maxUs, decisions }, rows }) + '\n');

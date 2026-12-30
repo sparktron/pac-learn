@@ -223,6 +223,7 @@ describe('LinearQLearningAgent', () => {
       expect(agent.hyper).toBe(originalHyper);
       expect(agent.trainedNumGhosts).toBe(2);
     }
+    expect(agent.load({ ...original, hyper: { ...original.hyper, nStep: 1.5 } })).toBe(false);
     expect(agent.load({ ...original, hyper: { ...original.hyper, gamma: Infinity } })).toBe(false);
     expect(agent.hyper).toBe(originalHyper);
   });

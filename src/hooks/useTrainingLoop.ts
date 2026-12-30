@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { PacmanEnvironment } from '../env/environment';
+import { ENV_RULES_VERSION, type RulesVersion } from '../env/rulesVersion';
 import type { QLearningAgent } from '../rl/qlearning';
 import type { LinearQLearningAgent } from '../rl/linearQlearning';
 import type { TrainingController } from '../rl/trainingController';
@@ -41,6 +42,7 @@ export interface UseTrainingLoopArgs {
   seed: number;
   numGhosts: number;
   mazeId: string;
+  rulesVersion?: RulesVersion;
   /** Bump the host's render tick. Must be stable (e.g. a useCallback) so the
    *  structural-reset effect's dependency list doesn't churn every render. */
   requestRender: () => void;
@@ -52,13 +54,11 @@ export interface UseTrainingLoopArgs {
  * change pauses training, resets the env, and resumes — A5 slice 3).
  *
  * The effects read live values through refs so the long-lived rAF loop and the
- * Space handler never capture stale closures (D7.1). Mount this AFTER the env's
- * renderer/heatmap effects so the structural reset still runs before the
- * ghost-AI re-apply (env.reset rebuilds ghosts as 'classic'; the ghost-AI effect
- * then restores the selected type).
+ * Space handler never capture stale closures (D7.1). The controller applies
+ * queued settings before a structural reset starts the next board.
  */
 export function useTrainingLoop({
-  env, agent, trainer, seed, numGhosts, mazeId, requestRender,
+  env, agent, trainer, seed, numGhosts, mazeId, rulesVersion = ENV_RULES_VERSION, requestRender,
 }: UseTrainingLoopArgs): TrainingLoop {
   const [isTraining, setIsTraining] = useState(false);
   const [trainingSpeed, setTrainingSpeed] = useState<TrainingSpeed>('normal');
@@ -135,9 +135,9 @@ export function useTrainingLoop({
   // (its obs is pre-reset and its nextObs is post-reset → garbage Q-values),
   // then resumed (reseed only when the seed itself changed).
   const lastSeedRef = useRef(seed);
-  const lastStructuralRef = useRef(`${mazeId}|${numGhosts}`);
+  const structural = `${mazeId}|${numGhosts}|${rulesVersion}`;
+  const lastStructuralRef = useRef(structural);
   useEffect(() => {
-    const structural = `${mazeId}|${numGhosts}`;
     const seedChanged = lastSeedRef.current !== seed;
     if (lastStructuralRef.current === structural && !seedChanged) return;
     lastStructuralRef.current = structural;
@@ -147,7 +147,7 @@ export function useTrainingLoop({
     if (wasTraining) startTrainingRef.current?.(seedChanged);
     else trainer.startEpisode(seed);
     requestRender();
-  }, [env, trainer, mazeId, numGhosts, seed, requestRender]);
+  }, [env, trainer, structural, seed, requestRender]);
 
   useEffect(() => () => trainer.stop(), [trainer]);
 

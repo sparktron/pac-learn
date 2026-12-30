@@ -56,7 +56,7 @@ describe('linear route guard', () => {
     expect(env.step(right).info).toMatchObject({ captured: false, pelletsLeft: 0 });
   });
 
-  test('exploration, bootstrap and watch use the same filter, unsupported games use all legal actions', () => {
+  test('unsupported games use all legal actions and preserve the training clip', () => {
     const env = board();
     const agent = new LinearQLearningAgent({ ...LINEAR_HYPER_DEFAULTS, epsilon: 1 }, false, { train: 'escape', play: 'escape' });
     const trainer = new TrainingController(env, agent);
@@ -66,10 +66,11 @@ describe('linear route guard', () => {
     expect(update.mock.calls[0][5]).toEqual(policyActions(env, agent));
     expect(update.mock.calls[0][6]).toBe(100);
     env.setParams({ ghostSpeed: 1.2 });
+    trainer.startEpisode(42);
     expect(supportsRouteGuard(env.params)).toBe(false);
     expect(policyActions(env, agent)).toEqual(env.getLegalActionIndices());
     trainer.singleStep();
-    expect(update.mock.calls[1][6]).toBe(0);
+    expect(update.mock.calls[1][6]).toBe(100);
   });
 
   test('loading old policies retains historical behavior and resetting restores the configured default', () => {

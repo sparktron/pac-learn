@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { canonicalJson, checkManifest, checkManifestsAgree, checkReplay, checkTrainingManifest, checkWrittenTogether, MANIFEST_SCHEMA, selectReplaySeeds, type RunManifest } from './manifest';
 
+const recipe = {
+  algorithm: 'linear', mazeFingerprint: 'maze@1:geometry', rulesVersion: 1,
+  featureSchema: 6, reward: { winBonus: 1000 }, tdClip: 100, effectiveActions: { train: 'endgame', play: 'none' },
+  opponent: { type: 'classic' }, initialHyper: { alpha: 0.02 },
+};
+
 const evalManifest = (over: Partial<RunManifest> = {}): RunManifest => ({
   schema: MANIFEST_SCHEMA, kind: 'eval',
   code: { revision: 'abc123', dirty: false, diffSha256: null },
@@ -16,6 +22,7 @@ const evalManifest = (over: Partial<RunManifest> = {}): RunManifest => ({
 
 const trainManifest = (over: Partial<RunManifest> = {}): RunManifest => evalManifest({
   kind: 'train', seed: 31, games: null, config: { algorithm: 'linear', routePlanner: 'endgame' },
+  recipe,
   status: { reason: 'completed', totalSteps: 250_000 }, ...over,
 });
 
@@ -63,7 +70,10 @@ describe('checkManifestsAgree', () => {
 });
 
 describe('checkTrainingManifest', () => {
-  const expected = { trainingSteps: 250_000, seed: 31, algorithm: 'linear', routePlanner: 'endgame', checkpointSha256: 'ck-1' };
+  const expected = {
+    trainingSteps: 250_000, seed: 31, recipe, environment: trainManifest().environment,
+    featureSchema: 6, checkpointSha256: 'ck-1',
+  };
 
   test('accepts the completed run whose policy file it describes', () => {
     expect(checkTrainingManifest(trainManifest(), expected)).toEqual([]);
@@ -76,7 +86,20 @@ describe('checkTrainingManifest', () => {
 
   test('rejects an interrupted run and one trained with other settings', () => {
     expect(checkTrainingManifest(trainManifest({ status: { reason: 'SIGTERM', totalSteps: 90_000 } }), expected)).toHaveLength(2);
-    expect(checkTrainingManifest(trainManifest({ seed: 43, config: { algorithm: 'tabular', routePlanner: 'escape' } }), expected)).toHaveLength(3);
+    expect(checkTrainingManifest(trainManifest({ seed: 43, recipe: { ...recipe, algorithm: 'tabular' } }), expected)).toHaveLength(2);
+  });
+
+  test.each([
+    ['mazeFingerprint', 'same-id-different-maze'], ['rulesVersion', 2], ['featureSchema', 8], ['reward', { winBonus: 900 }],
+    ['tdClip', 0], ['effectiveActions', { train: 'endgame', play: 'escape' }], ['opponent', { type: 'hybrid' }],
+    ['initialHyper', { alpha: 0.05 }],
+  ])('refuses a run when only the recipe field %s differs', (field, value) => {
+    expect(checkTrainingManifest(trainManifest({ recipe: { ...recipe, [String(field)]: value } }), expected))
+      .toEqual([`training recipe differs: ${field}`]);
+  });
+
+  test('refuses a legacy manifest without the resolved recipe', () => {
+    expect(checkTrainingManifest(trainManifest({ recipe: undefined }), expected)).toEqual(['manifest has no full training recipe']);
   });
 
   test('rejects a run with no manifest or no policy file', () => {

@@ -18,6 +18,19 @@ import { initializeTensorRuntime, tf } from './tfRuntime';
 const zeroState = (): CnnState => ({ data: new Float32Array(CNN_STATE_SIZE) });
 
 describe('CNN Double-DQN research primitives', () => {
+  test('timer planes retain the durations of a held ghost without changing existing layouts', () => {
+    const env = createDefaultEnv();
+    const ghost = env.ghosts[0];
+    ghost.edibleTimer = 1;
+    ghost.releaseDelay = 3;
+    ghost.inBox = true;
+    const { data } = encodeCnnState(env, 'heading-timers');
+    const index = (ghost.pos.y * CNN_GRID_WIDTH + ghost.pos.x) * 12;
+    expect(data[index + 10]).toBe(0.5);
+    expect(data[index + 11]).toBe(0.75);
+    expect(data[index + 5]).toBe(0);
+    expect(encodeCnnState(env, 'heading').data).toHaveLength(CNN_STATE_SIZE);
+  });
   test('encodes the six fixed board planes with padding walls and Pac-Man', () => {
     const env = createDefaultEnv();
     const state = encodeCnnState(env, 'legacy');

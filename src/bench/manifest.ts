@@ -26,6 +26,8 @@ export interface RunManifest {
   featureSchema: number | null;
   /** Training configuration (train) or planner and tie-break settings (eval). */
   config: Record<string, unknown>;
+  /** Resolved training inputs. Legacy and adopted manifests lack this evidence. */
+  recipe?: Record<string, unknown>;
   /** Training seed for a training run; null for an evaluation. */
   seed: number | null;
   /** Game seeds an evaluation played; null for a training run. */
@@ -34,6 +36,9 @@ export interface RunManifest {
   checkpoint: { path: string; sha256: string };
   /** Training runs only: how the run ended. */
   status?: { reason: string; totalSteps: number };
+  /** Set when the run was continued with resume=: each continuation's first
+   *  step, and the code that trained up to it. `code` is the last process's. */
+  resumed?: Array<{ at: string; totalSteps: number; previousCode: RunManifest['code'] }>;
   /**
    * Set only on a manifest written afterwards for a run from before
    * manifests (scripts/adopt-run.ts). Code, runtime and training environment
@@ -98,13 +103,17 @@ export const checkReplay = (archived: readonly ReplayRow[], replayed: readonly R
   return problems;
 };
 
-const FIELDS: readonly (keyof RunManifest)[] = ['schema', 'kind', 'code', 'runtime', 'environment', 'featureSchema', 'config', 'seed', 'games', 'checkpoint', 'status'];
+const FIELDS: readonly (keyof RunManifest)[] = ['schema', 'kind', 'code', 'runtime', 'environment', 'featureSchema', 'config', 'recipe', 'seed', 'games', 'checkpoint', 'status'];
 
 /** JSON with object keys sorted, so equal settings always hash and compare equal. */
 export const canonicalJson = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) =>
   v && typeof v === 'object' && !Array.isArray(v)
     ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
     : v);
+
+export const configDifferences = (saved: Record<string, unknown>, expected: Record<string, unknown>): string[] =>
+  [...new Set([...Object.keys(saved), ...Object.keys(expected)])]
+    .filter(key => canonicalJson(saved[key]) !== canonicalJson(expected[key])).sort();
 
 const short = (s: string, n = 120): string => (s.length > n ? `${s.slice(0, n)}…` : s);
 
@@ -151,7 +160,14 @@ export const checkManifestsAgree = (
  */
 export const checkTrainingManifest = (
   m: unknown,
-  expected: { trainingSteps: number; seed: number; algorithm?: string; routePlanner?: string; checkpointSha256: string | null },
+  expected: {
+    trainingSteps: number;
+    seed: number;
+    recipe: Record<string, unknown>;
+    environment: RunManifest['environment'];
+    featureSchema: number | null;
+    checkpointSha256: string | null;
+  },
 ): string[] => {
   const structural = checkManifest(m, 'manifest.json');
   if (structural.length) return structural;
@@ -161,8 +177,13 @@ export const checkTrainingManifest = (
   if (r.status?.reason !== 'completed') problems.push(`manifest records reason ${JSON.stringify(r.status?.reason)}, not "completed"`);
   if (r.status?.totalSteps !== expected.trainingSteps) problems.push(`manifest records ${r.status?.totalSteps} steps, expected ${expected.trainingSteps}`);
   if (r.seed !== expected.seed) problems.push(`manifest seed ${r.seed}, expected ${expected.seed}`);
-  if (expected.algorithm !== undefined && r.config.algorithm !== expected.algorithm) problems.push(`manifest algorithm ${String(r.config.algorithm)}, expected ${expected.algorithm}`);
-  if (expected.routePlanner !== undefined && r.config.routePlanner !== expected.routePlanner) problems.push(`manifest routePlanner ${String(r.config.routePlanner)}, expected ${expected.routePlanner}`);
+  if (canonicalJson(r.environment) !== canonicalJson(expected.environment)) problems.push('manifest environment differs');
+  if (r.featureSchema !== expected.featureSchema) problems.push('manifest feature schema differs');
+  if (!r.recipe || typeof r.recipe !== 'object' || Array.isArray(r.recipe)) {
+    problems.push('manifest has no full training recipe');
+  } else {
+    for (const field of configDifferences(r.recipe, expected.recipe)) problems.push(`training recipe differs: ${field}`);
+  }
   if (expected.checkpointSha256 === null) problems.push('no policy file to compare with the manifest');
   else if (r.checkpoint.sha256 !== expected.checkpointSha256) problems.push(`policy file hash ${expected.checkpointSha256.slice(0, 12)} is not the manifest's ${r.checkpoint.sha256.slice(0, 12)} (stale or replaced checkpoint)`);
   return problems;
