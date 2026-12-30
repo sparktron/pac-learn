@@ -38,7 +38,7 @@ for (const member of [31, 43, 59, 71, 89]) {
           for (;;) {
             const action = agent.actGreedy(obs, env.getLegalActionIndices(), () => rng.next());
             const result = env.step(action);
-            if (result.outcome !== null) {
+            if ('outcome' in result && result.outcome !== null) {
               console.log(JSON.stringify({ member, hash, mode, rulesVersion, opponent, seed,
                 outcome: result.outcome, steps: result.info.step, left: result.info.pelletsLeft }));
               break;
