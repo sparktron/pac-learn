@@ -92,6 +92,7 @@ export interface SerializedLinearPolicy {
   /** True when the weights include the §1 escape-route features; the
    *  environment must then set `escapeFeatures`. Absent: false. */
   escapeFeatures?: boolean;
+  motionFeatures?: boolean;
   mazeId: string;
   mazeFingerprint?: string;
   rulesVersion?: number;
@@ -136,6 +137,7 @@ const WALL_BIT_FOR_ACTION = [0, 2, 3, 1];
 // Bumped 5→6 (2026-07-29): nearestPelletDir now resolves far reachable pellets
 // instead of returning sentinel 4, changing feature 2's meaning. Five-seed,
 // four-panel confirmation: 33.72–36.79% mean greedy wins versus 27.75% bounded.
+export const MOTION_FEATURE_SCHEMA_VERSION = 12;
 export const FEATURE_SCHEMA_VERSION = 6;
 export const CORRIDOR_FEATURE_SCHEMA_VERSION = 7;
 // Optional escape-route features (ML_INDEPENDENCE_PLAN §1, Dec 2026) append
@@ -166,8 +168,8 @@ const EDIBLE_CHASE_RADIUS = 8;
  * offsets equal the current ones in that case.
  */
 export function extractFeatures(obs: Observation, action: Action, corridorExitFeature = false,
-  escapeFeatures = false): Float32Array {
-  const features = new Float32Array(featureCount(corridorExitFeature, escapeFeatures));
+  escapeFeatures = false, motionFeatures = false): Float32Array {
+  const features = new Float32Array(featureCount(corridorExitFeature, escapeFeatures, motionFeatures));
   // 0: Bias term
   features[0] = 1.0;
 
@@ -234,10 +236,19 @@ export function extractFeatures(obs: Observation, action: Action, corridorExitFe
       features[base + k] = values?.[action * ESCAPE_FEATURES_PER_ACTION + k] ?? 0;
     }
   }
+  if (motionFeatures) {
+    const inputs = obs.motionActionFeatures;
+    if (inputs?.length !== 24) throw new Error('Motion policy requires local motion observations');
+    for (let k = 0; k < 6; k++) features[NUM_FEATURES + k] = inputs[action * 6 + k];
+  }
   return features;
 }
 
-export function featureCount(corridorExitFeature = false, escapeFeatures = false): number {
+export function featureCount(corridorExitFeature = false, escapeFeatures = false, motionFeatures = false): number {
+  if (motionFeatures) {
+    if (escapeFeatures || corridorExitFeature) throw new Error('Motion inputs exclude route features');
+    return NUM_FEATURES + 6;
+  }
   return NUM_FEATURES + Number(corridorExitFeature) + (escapeFeatures ? ESCAPE_FEATURES_PER_ACTION : 0);
 }
 
@@ -293,10 +304,13 @@ export class LinearQLearningAgent {
   playActions: ActionSet;
 
   constructor(hyper: LinearQHyperParams, readonly corridorExitFeature = false,
-    private readonly defaultActions: ActionSets = NO_ACTION_FILTER, readonly escapeFeatures = false) {
-    this.trainActions = defaultActions.train;
-    this.playActions = defaultActions.play;
-    this.w = new Float32Array(featureCount(corridorExitFeature, escapeFeatures));
+    private readonly defaultActions: ActionSets = NO_ACTION_FILTER, readonly escapeFeatures = false,
+    readonly motionFeatures = false) {
+    // A GUI reset must preserve all-legal play for a motion checkpoint.
+    if (motionFeatures) this.defaultActions = NO_ACTION_FILTER;
+    this.trainActions = this.defaultActions.train;
+    this.playActions = this.defaultActions.play;
+    this.w = new Float32Array(featureCount(corridorExitFeature, escapeFeatures, motionFeatures));
     this.wTarget = new Float32Array(this.w.length);
     this.hyper = { ...hyper };
     // D5.1: weights start at zero (Float32Array is zero-filled), for full
@@ -332,7 +346,7 @@ export class LinearQLearningAgent {
   }
 
   private qValueWith(weights: Float32Array, obs: Observation, action: Action): number {
-    const features = extractFeatures(obs, action, this.corridorExitFeature, this.escapeFeatures);
+    const features = extractFeatures(obs, action, this.corridorExitFeature, this.escapeFeatures, this.motionFeatures);
     let q = 0;
     for (let i = 0; i < this.w.length; i++) {
       q += weights[i] * features[i];
@@ -412,7 +426,7 @@ export class LinearQLearningAgent {
   private applyNStep(transitions: readonly NStepTransition[]): void {
     const first = transitions[0];
     const last = transitions[transitions.length - 1];
-    const features = extractFeatures(first.obs, first.action, this.corridorExitFeature, this.escapeFeatures);
+    const features = extractFeatures(first.obs, first.action, this.corridorExitFeature, this.escapeFeatures, this.motionFeatures);
     const currentQ = this.qValue(first.obs, first.action);
 
     // D9: bootstrap off the target weights (frozen between syncs) when
@@ -497,6 +511,7 @@ export class LinearQLearningAgent {
   }
 
   private get featureSchemaVersion(): number {
+    if (this.motionFeatures) return MOTION_FEATURE_SCHEMA_VERSION;
     if (this.escapeFeatures) return this.corridorExitFeature ? CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION : ESCAPE_FEATURE_SCHEMA_VERSION;
     return this.corridorExitFeature ? CORRIDOR_FEATURE_SCHEMA_VERSION : FEATURE_SCHEMA_VERSION;
   }
@@ -506,6 +521,7 @@ export class LinearQLearningAgent {
       algorithm: 'linear-qlearning',
       trainActions: this.trainActions,
       playActions: this.playActions,
+      ...(this.motionFeatures ? { motionFeatures: true } : {}),
       ...(this.escapeFeatures ? { escapeFeatures: true } : {}),
       mazeId,
       mazeFingerprint: mazeFingerprint(mazeId),
@@ -526,6 +542,8 @@ export class LinearQLearningAgent {
       || policyMazeProblem(data, allowTransfer)
       || (data.rulesVersion !== undefined && !isRulesVersion(data.rulesVersion))
       || (!allowTransfer && (data.rulesVersion ?? ENV_RULES_VERSION) !== rulesVersion)
+      || (data.motionFeatures ?? false) !== this.motionFeatures
+      || (this.motionFeatures && (actions.train !== 'none' || actions.play !== 'none'))
       || (data.escapeFeatures ?? false) !== this.escapeFeatures
       || data.version !== this.featureSchemaVersion
       || (currentNumGhosts !== undefined && data.numGhostsEncoded !== undefined

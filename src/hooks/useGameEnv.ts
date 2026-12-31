@@ -14,7 +14,7 @@ export interface GameEnv {
 }
 
 // The feature flags belong to the agent's schema and are applied when it is replaced.
-const episodeParams = ({ corridorExitFeature: _corridor, escapeFeatures: _escape, ...params }: EnvParams) => params;
+const episodeParams = ({ corridorExitFeature: _corridor, escapeFeatures: _escape, motionFeatures: _motion, ...params }: EnvParams) => params;
 
 /** Hold board edits until the controller is about to reset the environment. */
 export function useGameEnv(): GameEnv {

@@ -11,8 +11,8 @@ import { buildLinearAgent, preparePolicyEnv, readLinearPolicySchema, requirePoli
 const otherMaze = MAZES.find((maze) => maze.id !== 'pacman-classic')!.id;
 
 /** A policy file as it looks after JSON, with distinct nonzero weights. */
-function policyFile(corridor: boolean, escape: boolean, mazeId = 'pacman-classic', numGhosts = 2) {
-  const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, corridor, { train: 'none', play: 'escape' }, escape);
+function policyFile(corridor: boolean, escape: boolean, mazeId = 'pacman-classic', numGhosts = 2, motion = false) {
+  const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, corridor, { train: 'none', play: motion ? 'none' : 'escape' }, escape, motion);
   const data = JSON.parse(JSON.stringify(agent.serialize(mazeId, numGhosts)));
   data.weights = [data.weights[0].map((_: number, i: number) => (i + 1) / 8)];
   return data;
@@ -28,11 +28,60 @@ describe('readLinearPolicySchema', () => {
     const data = policyFile(corridorExitFeature, escapeFeatures, otherMaze, 3);
     const { agent, schema, envParams } = buildLinearAgent(data);
     expect(schema).toEqual({
-      version, rulesVersion: 1, corridorExitFeature, escapeFeatures, featureCount, mazeId: otherMaze, numGhosts: 3,
+      version, rulesVersion: 1, corridorExitFeature, escapeFeatures, motionFeatures: false, featureCount, mazeId: otherMaze, numGhosts: 3,
       actions: { train: 'none', play: 'escape' },
     });
-    expect(envParams).toEqual({ mazeId: otherMaze, numGhosts: 3, corridorExitFeature, escapeFeatures });
+    expect(envParams).toEqual({ mazeId: otherMaze, numGhosts: 3, corridorExitFeature, escapeFeatures, motionFeatures: false });
     expect(agent.serialize(otherMaze, 3).weights).toEqual(data.weights);
+  });
+
+  test('schema 12 round-trips motion weights and selects the environment features', () => {
+    const data = policyFile(false, false, 'pacman-classic', 2, true);
+    expect(data).toMatchObject({ version: 12, motionFeatures: true, trainActions: 'none', playActions: 'none' });
+    expect(data.weights[0]).toHaveLength(15);
+    const loaded = buildLinearAgent(data);
+    expect(loaded.schema).toEqual({
+      version: 12, rulesVersion: 1, corridorExitFeature: false, escapeFeatures: false,
+      motionFeatures: true, featureCount: 15, mazeId: 'pacman-classic', numGhosts: 2,
+      actions: { train: 'none', play: 'none' },
+    });
+    expect(loaded.envParams).toEqual({
+      mazeId: 'pacman-classic', numGhosts: 2, corridorExitFeature: false, escapeFeatures: false, motionFeatures: true,
+    });
+    expect(loaded.agent.serialize('pacman-classic', 2)).toMatchObject({ ...data, timestamp: expect.any(String) });
+    const env = new PacmanEnvironment();
+    preparePolicyEnv(env, loaded);
+    expect(env.params.motionFeatures).toBe(true);
+    preparePolicyEnv(env, buildLinearAgent(policyFile(false, false)));
+    expect(env.params.motionFeatures).toBe(false);
+  });
+
+  test.each<[string, Record<string, unknown>, RegExp]>([
+    ['missing motion flag', { motionFeatures: undefined }, /motionFeatures.*contradicts/],
+    ['disabled motion flag', { motionFeatures: false }, /motionFeatures.*contradicts/],
+    ['non-boolean motion flag', { motionFeatures: 1 }, /motionFeatures is not a boolean/],
+    ['corridor features', { corridorExitFeature: true }, /corridorExitFeature.*contradicts/],
+    ['escape features', { escapeFeatures: true }, /escapeFeatures.*contradicts/],
+    ['training assistance', { trainActions: 'escape' }, /both "none"/],
+    ['playing assistance', { playActions: 'escape' }, /both "none"/],
+    ['missing actions', { trainActions: undefined, playActions: undefined }, /action sets|both "none"/],
+    ['missing training action', { trainActions: undefined }, /action sets/],
+    ['missing playing action', { playActions: undefined }, /action sets/],
+    ['base weights', { weights: [new Array(9).fill(0)] }, /15 features but the file has 9/],
+    ['escape weights', { weights: [new Array(14).fill(0)] }, /15 features but the file has 14/],
+  ])('schema 12 rejects %s', (_name, change, reason) => {
+    expect(() => buildLinearAgent({ ...policyFile(false, false, 'pacman-classic', 2, true), ...change })).toThrow(reason);
+  });
+
+  test.each([
+    [false, false], [true, false], [false, true], [true, true],
+  ])('legacy features corridor=%s escape=%s reject motion and retain inferred corridor flags', (corridor, escape) => {
+    const data = policyFile(corridor, escape);
+    expect(readLinearPolicySchema({ ...data, corridorExitFeature: undefined, motionFeatures: undefined })).toMatchObject({
+      ok: true, schema: { corridorExitFeature: corridor, motionFeatures: false },
+    });
+    expect(readLinearPolicySchema({ ...data, motionFeatures: true })).toMatchObject({ ok: false, reason: expect.stringMatching(/motionFeatures.*contradicts/) });
+    expect(readLinearPolicySchema({ ...data, corridorExitFeature: !corridor })).toMatchObject({ ok: false, reason: expect.stringMatching(/corridorExitFeature.*contradicts/) });
   });
 
   test.each([['endgame', shipped], ['route', routePolicy]])('accepts the bundled %s policy', (_name, data) => {
@@ -65,6 +114,8 @@ describe('readLinearPolicySchema', () => {
     ['a future version', { version: 10 }, /version 10 is not supported/],
     ['an escape flag against its version', { escapeFeatures: false }, /contradicts/],
     ['a non-boolean escape flag', { escapeFeatures: 1 }, /not a boolean/],
+    ['a non-boolean corridor flag', { corridorExitFeature: 1 }, /corridorExitFeature is not a boolean/],
+    ['a non-boolean motion flag', { motionFeatures: 1 }, /motionFeatures is not a boolean/],
     ['no maze', { mazeId: undefined }, /mazeId is missing/],
     ['an unknown maze', { mazeId: 'nowhere' }, /"nowhere" is not a known maze/],
     ['another rules version', { rulesVersion: 999 }, /rules version/],

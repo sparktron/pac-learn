@@ -7,6 +7,7 @@ import {
   CORRIDOR_FEATURE_SCHEMA_VERSION,
   ESCAPE_FEATURE_SCHEMA_VERSION,
   FEATURE_SCHEMA_VERSION,
+  MOTION_FEATURE_SCHEMA_VERSION,
   featureCount,
   LinearQLearningAgent,
   loadedActionSets,
@@ -16,12 +17,13 @@ import {
 import { LINEAR_HYPER_DEFAULTS } from './hyperDefaults';
 
 /** Feature schema version → the observation features it was trained on.
- *  Use the same version constants as the serializer. */
-const SCHEMA_FEATURES: Partial<Record<number, { corridorExitFeature: boolean; escapeFeatures: boolean }>> = {
-  [FEATURE_SCHEMA_VERSION]: { corridorExitFeature: false, escapeFeatures: false },
-  [CORRIDOR_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: true, escapeFeatures: false },
-  [ESCAPE_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: false, escapeFeatures: true },
-  [CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: true, escapeFeatures: true },
+ *  Version 12 adds six motion features to the nine base features. */
+const SCHEMA_FEATURES: Partial<Record<number, { corridorExitFeature: boolean; escapeFeatures: boolean; motionFeatures: boolean }>> = {
+  [FEATURE_SCHEMA_VERSION]: { corridorExitFeature: false, escapeFeatures: false, motionFeatures: false },
+  [CORRIDOR_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: true, escapeFeatures: false, motionFeatures: false },
+  [ESCAPE_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: false, escapeFeatures: true, motionFeatures: false },
+  [CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: true, escapeFeatures: true, motionFeatures: false },
+  [MOTION_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: false, escapeFeatures: false, motionFeatures: true },
 };
 
 export interface LinearPolicySchema {
@@ -29,6 +31,7 @@ export interface LinearPolicySchema {
   version: number;
   corridorExitFeature: boolean;
   escapeFeatures: boolean;
+  motionFeatures: boolean;
   featureCount: number;
   mazeId: string;
   numGhosts: number;
@@ -37,7 +40,7 @@ export interface LinearPolicySchema {
 
 /** The environment settings a policy's weights were fitted against. Spread
  *  them over the caller's params: everything else is the caller's choice. */
-export type PolicyEnvParams = Pick<EnvParams, 'mazeId' | 'numGhosts' | 'corridorExitFeature' | 'escapeFeatures'>;
+export type PolicyEnvParams = Pick<EnvParams, 'mazeId' | 'numGhosts' | 'corridorExitFeature' | 'escapeFeatures' | 'motionFeatures'>;
 
 export type SchemaResult =
   | { ok: true; schema: LinearPolicySchema }
@@ -59,9 +62,13 @@ export function readLinearPolicySchema(data: unknown, allowTransfer = false): Sc
     return fail(`feature schema version ${version} is not supported (supported: ${Object.keys(SCHEMA_FEATURES).join(', ')}); `
       + 'older weights were fitted to different features');
   }
-  if (data.escapeFeatures !== undefined && typeof data.escapeFeatures !== 'boolean') return fail('escapeFeatures is not a boolean');
-  if ((data.escapeFeatures ?? false) !== features.escapeFeatures) {
-    return fail(`escapeFeatures=${String(data.escapeFeatures ?? false)} contradicts schema version ${version}`);
+  for (const flag of ['corridorExitFeature', 'escapeFeatures', 'motionFeatures'] as const) {
+    if (data[flag] !== undefined && typeof data[flag] !== 'boolean') return fail(`${flag} is not a boolean`);
+    // Legacy corridor schemas inferred this flag from the version alone.
+    if (flag === 'corridorExitFeature' && data[flag] === undefined) continue;
+    if ((data[flag] ?? false) !== features[flag]) {
+      return fail(`${flag}=${String(data[flag] ?? false)} contradicts schema version ${version}`);
+    }
   }
   if (typeof data.mazeId !== 'string') return fail('mazeId is missing');
   if (!MAZES.some((maze) => maze.id === data.mazeId)) return fail(`maze "${data.mazeId}" is not a known maze`);
@@ -73,7 +80,10 @@ export function readLinearPolicySchema(data: unknown, allowTransfer = false): Sc
   if (typeof numGhosts !== 'number' || !Number.isInteger(numGhosts) || numGhosts < 0) return fail('numGhostsEncoded is not a non-negative integer');
   const actions = loadedActionSets(data as unknown as SerializedLinearPolicy);
   if (!actions) return fail('action sets are malformed, half a pair, or mixed with the legacy route fields');
-  const count = featureCount(features.corridorExitFeature, features.escapeFeatures);
+  if (features.motionFeatures && (data.trainActions !== 'none' || data.playActions !== 'none')) {
+    return fail('motionFeatures requires explicit trainActions and playActions both "none"');
+  }
+  const count = featureCount(features.corridorExitFeature, features.escapeFeatures, features.motionFeatures);
   const weights = Array.isArray(data.weights) ? data.weights : null;
   if (!weights || weights.length !== 1 || !Array.isArray(weights[0])) return fail('weights must be one shared vector');
   if (weights[0].length !== count) return fail(`schema ${version} has ${count} features but the file has ${weights[0].length} weights`);
@@ -86,6 +96,7 @@ export const policyEnvParams = (schema: LinearPolicySchema): PolicyEnvParams => 
   numGhosts: schema.numGhosts,
   corridorExitFeature: schema.corridorExitFeature,
   escapeFeatures: schema.escapeFeatures,
+  motionFeatures: schema.motionFeatures,
 });
 
 export interface LoadedLinearPolicy {
@@ -115,6 +126,7 @@ export function buildLinearAgent(data: unknown, options: BuildOptions = {}): Loa
     schema.corridorExitFeature,
     options.defaultActions ?? schema.actions,
     schema.escapeFeatures,
+    schema.motionFeatures,
   );
   // The schema check covers what load() checks, except value ranges.
   if (!agent.load(data as SerializedLinearPolicy, schema.numGhosts, options.allowTransfer, schema.rulesVersion)) {

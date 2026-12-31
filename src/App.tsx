@@ -297,7 +297,7 @@ export default function App(): JSX.Element {
   // The observation features must match the agent that reads them. Apply them to
   // the env now as well: the Q-value overlay observes during the next render,
   // before the params effect runs.
-  const applyFeatures = (features: Pick<PolicyEnvParams, 'corridorExitFeature' | 'escapeFeatures'>): void => {
+  const applyFeatures = (features: Pick<PolicyEnvParams, 'corridorExitFeature' | 'escapeFeatures' | 'motionFeatures'>): void => {
     env.setParams(features);
     setParams((p) => ({ ...p, ...features }));
   };
@@ -311,7 +311,7 @@ export default function App(): JSX.Element {
     haltAndResetStats();
     setLastWatch('');
     setInitialEpsilon((next === 'linear' ? LINEAR_HYPER_DEFAULTS : TABULAR_HYPER_DEFAULTS).epsilon);
-    applyFeatures({ corridorExitFeature: false, escapeFeatures: false });
+    applyFeatures({ corridorExitFeature: false, escapeFeatures: false, motionFeatures: false });
     setAlgorithm(next);
     setAgent(createAgent(next));
   };
