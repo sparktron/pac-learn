@@ -1,15 +1,18 @@
 import { chooseGhostMove, GhostAIType } from '../ghosts/ghostAi';
 import { DIR_VEC, DIRECTIONS, Direction, Action, actionToDirection, directionToAction, reverseAction, Vec2, wrapPosition } from '../engine/types';
 import { SeededRng } from '../engine/prng';
-import { MAZES } from '../mazes/mazes';
+import { ghostHouseTilesFor, MAZES } from '../mazes/mazes';
 import { DEFAULT_REWARD } from '../rl/rewardPresets';
 import { EscapeRoutes, supportsRouteGuard, type EscapeFeatures } from './escapeRoutes';
 import { routePlannerActions, type RoutePlanner, type RouteStats } from './survivalPlanner';
 import { CorridorExitGraph } from './corridorExit';
 import { canPacmanEnter } from './pacmanTraversal';
 import { encodeObservation, type Observation } from './observation';
+import { STRICT_RULES_VERSION, type RulesVersion } from './rulesVersion';
 
 export interface EnvParams {
+  /** Absent means legacy, including environments restored from old replays. */
+  rulesVersion?: RulesVersion;
   mazeId: string;
   pelletDensity: number;
   /** T5: 1 keeps the baseline key; 3 adds a 3×3 Pac-Man region to it. */
@@ -81,6 +84,7 @@ export interface EnvParams {
    *  (ML_INDEPENDENCE_PLAN §1). Observation only; dynamics are unchanged.
    *  'depth' attaches only the escape depth, one value per action. */
   escapeFeatures?: EscapeFeatures;
+  motionFeatures?: boolean;
 }
 
 export interface GhostState { id: number; pos: { x: number; y: number }; aiType: GhostAIType; edibleTimer: number; releaseDelay: number; inBox: boolean; lastDir: Direction | null; pendingReverse: boolean; /** Targeting role 0=Blinky,1=Pinky,2=Inky,3=Clyde (A2). Undefined → id%4. */ personality?: number; }
@@ -100,7 +104,8 @@ export interface WorldState {
   verticalTunnel?: boolean;
 }
 
-export interface StepResult { obs: Observation; reward: number; done: boolean; info: { score: number; lifetimeScore: number; pelletsLeft: number; step: number; captured: boolean }; }
+export type EpisodeOutcome = 'clear' | 'capture' | 'timeout';
+export interface StepResult { obs: Observation; reward: number; done: boolean; outcome: EpisodeOutcome | null; info: { score: number; lifetimeScore: number; pelletsLeft: number; step: number; captured: boolean }; }
 
 export const defaultParams: EnvParams = {
   mazeId: 'pacman-classic', pelletDensity: 1, pacRegionGrid: 1, numGhosts: 2, ghostSpeed: 0.95, pacmanSpeed: 1,
@@ -245,6 +250,7 @@ export class PacmanEnvironment {
     // Scalar counters, timers and directions are values. The maze and the
     // topology closures from reset are read-only throughout an episode.
     Object.assign(branch, this);
+    branch.routeStats = { ...this.routeStats };
     branch.rng = plannerSeed === undefined ? this.rng.copy() : new SeededRng(plannerSeed);
     branch.params = structuredClone(this.params);
     branch.pacmen = this.pacmen.map(p => ({ ...p, pos: { ...p.pos } }));
@@ -265,6 +271,7 @@ export class PacmanEnvironment {
   plannerFork(plannerSeed?: number): PacmanEnvironment {
     const branch = new PacmanEnvironment();
     Object.assign(branch, this);
+    branch.routeStats = { ...this.routeStats };
     branch.rng = plannerSeed === undefined ? this.rng.copy() : new SeededRng(plannerSeed);
     branch.lazyObservation = true;
     branch.pacmen = this.pacmen.map(p => ({ ...p, pos: { ...p.pos } }));
@@ -382,18 +389,7 @@ export class PacmanEnvironment {
       }),
     );
     const hasGhostHouse = this.maze.ghostHouseExit !== undefined;
-    const ghostHouseTiles = new Set<string>();
-    const addGhostHouseTile = (x: number, y: number): void => {
-      if (y < 0 || x < 0 || y >= h || x >= w || grid[y][x] !== 2) return;
-      const key = `${x},${y}`;
-      if (ghostHouseTiles.has(key)) return;
-      ghostHouseTiles.add(key);
-      addGhostHouseTile(x + 1, y);
-      addGhostHouseTile(x - 1, y);
-      addGhostHouseTile(x, y + 1);
-      addGhostHouseTile(x, y - 1);
-    };
-    this.maze.ghostStarts.forEach((p) => addGhostHouseTile(p.x, p.y));
+    const ghostHouseTiles = ghostHouseTilesFor(this.maze);
     this.world = {
       width: w,
       height: h,
@@ -577,6 +573,17 @@ export class PacmanEnvironment {
       activeGhosts.map((g) => g.lastDir),
       this.params.pacRegionGrid,
     );
+    if (this.params.rulesVersion === STRICT_RULES_VERSION) {
+      observation.ghostTiming = {
+        version: STRICT_RULES_VERSION,
+        ghosts: this.ghosts.map(g => ({
+          id: g.id, pos: { ...g.pos }, frightenedTicks: g.edibleTimer, releaseTicks: g.releaseDelay, inBox: g.inBox,
+        })),
+      };
+    }
+    if (this.params.motionFeatures) {
+      observation.motionActionFeatures = this.motionInputs(pacPos, activeGhosts);
+    }
     if (this.params.corridorExitFeature) {
       let graph = corridorGraphs.get(this.maze);
       if (!graph) {
@@ -601,6 +608,44 @@ export class PacmanEnvironment {
     return observation;
   }
 
+
+  /** Immediate neighbors and observed headings only. No rollouts or route selection. */
+  private motionInputs(pac: Vec2, ghosts: GhostState[]): Float32Array {
+    const values = new Float32Array(4 * 6);
+    const { width, height, verticalTunnel } = this.world;
+    const wrap = (delta: number, size: number) =>
+      Math.abs(delta) > size / 2 ? delta - Math.sign(delta) * size : delta;
+    for (const [i, dir] of DIRECTIONS.entries()) {
+      if (!this.canMove(pac, dir)) continue;
+      const tile = this.nextPosition(pac, dir);
+      const base = i * 6;
+      let exits = 0;
+      for (const d of DIRECTIONS) if (this.canMove(tile, d)) exits++;
+      // Local degree, then the interaction of narrow space with proximity.
+      values[base] = (exits - 1) / 3;
+      for (const g of ghosts) {
+        const dx = wrap(tile.x - g.pos.x, width);
+        const dy = verticalTunnel ? wrap(tile.y - g.pos.y, height) : tile.y - g.pos.y;
+        const distance = Math.abs(dx) + Math.abs(dy);
+        const near = Math.max(0, 1 - distance / 6);
+        if (g.edibleTimer > 0) {
+          values[base + 4] = Math.max(values[base + 4], near * Math.min(1, g.edibleTimer / 8));
+          continue;
+        }
+        values[base + 1] = Math.max(values[base + 1], near * (1 - values[base]));
+        if (g.lastDir && distance) {
+          const heading = DIR_VEC[g.lastDir];
+          const alignment = (dx * heading.x + dy * heading.y) / distance;
+          // Heading toward and away from this tile have independent weights.
+          values[base + 2] = Math.max(values[base + 2], near * alignment);
+          values[base + 3] = Math.max(values[base + 3], -near * alignment);
+        }
+      }
+      values[base + 5] = Math.min(1, (this.stepCount - this.lastPelletStep) / 16)
+        * Number(this.world.pellets[tile.y][tile.x] || this.world.powerPellets[tile.y][tile.x]);
+    }
+    return values;
+  }
 
   private movementIterations(speed: number): number {
     const whole = Math.floor(speed);
@@ -661,14 +706,19 @@ export class PacmanEnvironment {
     const dx = Math.abs(ghost.pos.x - pacman.pos.x);
     const dy = Math.abs(ghost.pos.y - pacman.pos.y);
     const sameTile = dx === 0 && dy === 0;
-    const adjacentTile = (dx <= 1 && dy === 0) || (dx === 0 && dy <= 1);
+    if (this.params.captureRules === 'touch') {
+      // Both actors occupy passable tiles. Aligned tunnel mouths are one move apart.
+      return (dy === 0 && (dx <= 1 || dx === this.world.width - 1))
+        || (dx === 0 && (dy <= 1 || (!!this.world.verticalTunnel && dy === this.world.height - 1)));
+    }
     const crossOver = pacPrev !== undefined && ghostPrev !== undefined
       && ghost.pos.x === pacPrev.x && ghost.pos.y === pacPrev.y
       && pacman.pos.x === ghostPrev.x && pacman.pos.y === ghostPrev.y;
-    return this.params.captureRules === 'touch' ? adjacentTile : (sameTile || crossOver);
+    return sameTile || crossOver;
   }
 
   step(action: Action): StepResult {
+    const strict = this.params.rulesVersion === STRICT_RULES_VERSION;
     // Clamp to the [-1, 3] range that observationKey reserves for lastAction
     // (LAST_ACTION_BASE=5 after the +1 shift). An out-of-range action would
     // silently overflow its slot and collide with the next field
@@ -723,7 +773,14 @@ export class PacmanEnvironment {
       heatmap[pac.pos.y][pac.pos.x] += this.params.heatmapLearningRate;
     }
 
-    const finish = (done: boolean, captured = false): StepResult => {
+    const finish = (outcome: EpisodeOutcome | null): StepResult => {
+      if (strict) {
+        for (const ghost of this.ghosts) {
+          if (ghost.edibleTimer > 0) ghost.edibleTimer -= 1;
+          if (ghost.releaseDelay > 0) ghost.releaseDelay -= 1;
+        }
+      }
+      const done = outcome !== null;
       reward += potentialShapingReward(
         potentialPelletsBefore,
         this.pelletsLeft,
@@ -732,36 +789,40 @@ export class PacmanEnvironment {
         this.params.reward.potentialShapingGamma,
         done,
       );
-      const info = { score: pac.score, lifetimeScore: pac.lifetimeScore, pelletsLeft: this.pelletsLeft, step: this.stepCount, captured };
+      const info = { score: pac.score, lifetimeScore: pac.lifetimeScore, pelletsLeft: this.pelletsLeft, step: this.stepCount, captured: outcome === 'capture' };
       if (this.lazyObservation) {
-        const result = { reward, done, info } as StepResult;
+        const result = { reward, done, outcome, info } as StepResult;
         Object.defineProperty(result, 'obs', { get: () => this.observe(), enumerable: true });
         return result;
       }
-      return { obs: this.observe(), reward, done, info };
+      return { obs: this.observe(), reward, done, outcome, info };
     };
     const finishWin = (): StepResult => {
       reward += this.params.reward.winBonus;
       pac.score += this.params.reward.winBonus;
       pac.lifetimeScore += this.params.reward.winBonus;
-      return finish(true);
+      return finish('clear');
     };
 
     // A non-edible secondary Pac-Man remains on the board after being caught.
     // Remember it for this tick so later microsteps cannot apply the death
     // penalty repeatedly.
     const defeatedPacmen = new Set<number>();
+    // Houseless mazes respawn ghosts on open tiles. A ghost eaten this tick
+    // must not collide again during a later substep or the stationary pass.
+    let eatenGhosts: Set<number> | undefined;
     const resolveCollision = (
       pacman: PacState,
       ghost: GhostState,
       pacPrev?: Vec2,
       ghostPrev?: Vec2,
     ): { primaryDied: boolean; ghostEaten: boolean } => {
-      if (defeatedPacmen.has(pacman.id) || ghost.inBox || ghost.releaseDelay > 0
+      if (defeatedPacmen.has(pacman.id) || eatenGhosts?.has(ghost.id) || ghost.inBox || ghost.releaseDelay > 0
         || !this.positionsCollide(pacman, ghost, pacPrev, ghostPrev)) {
         return { primaryDied: false, ghostEaten: false };
       }
       if (ghost.edibleTimer > 0) {
+        (eatenGhosts ??= new Set()).add(ghost.id);
         pacman.ghostsEatenCombo += 1;
         const comboReward = this.params.reward.ghostEatReward * pacman.ghostsEatenCombo;
         if (pacman.id === 0) reward += comboReward;
@@ -788,9 +849,7 @@ export class PacmanEnvironment {
       for (const ghost of this.ghosts) {
         const collision = resolveCollision(pacman, ghost);
         if (collision.primaryDied) return true;
-        // Once eaten, the ghost has reset; do not compare its new spawn tile
-        // against other Pac-Men during the same atomic movement.
-        if (collision.ghostEaten) break;
+        // Other ghosts can occupy this tile too, even after one was eaten.
       }
       return false;
     };
@@ -799,12 +858,12 @@ export class PacmanEnvironment {
     // final endpoints allowed speeds above 1 to skip pellets and pass through
     // ghosts between those endpoints.
     reward += this.collectPelletAt(pac, true);
-    if (this.pelletsLeft <= 0) return finishWin();
+    if (!strict && this.pelletsLeft <= 0) return finishWin();
 
     // movementIterations handles fractional speed; don't clamp to 1 or slow speeds have no effect.
     const pacPrevPositions = new Map<number, Vec2>();
-    const pacIterations = this.movementIterations(this.params.pacmanSpeed);
-    if (pacIterations === 0 && resolvePacmanCollisions(pac)) return finish(true, true);
+    const pacIterations = strict && this.pelletsLeft <= 0 ? 0 : this.movementIterations(this.params.pacmanSpeed);
+    if (pacIterations === 0 && resolvePacmanCollisions(pac)) return finish('capture');
     for (let m = 0; m < pacIterations; m += 1) {
       pacPrevPositions.set(pac.id, { ...pac.pos });
       if (this.getLegalActions().includes(desired)) {
@@ -819,13 +878,17 @@ export class PacmanEnvironment {
         }
       }
       reward += this.collectPelletAt(pac, true);
-      // Preserve N3: clearing the final pellet wins before a same-microstep
-      // collision can replace the terminal reward with a death penalty.
-      if (this.pelletsLeft <= 0) return finishWin();
+      if (this.pelletsLeft <= 0) {
+        if (!strict) return finishWin();
+        // The pickup can frighten a ghost on this tile. Resolve contact after
+        // the pickup and still let ghosts finish their turn before awarding a clear.
+        if (resolvePacmanCollisions(pac)) return finish('capture');
+        break;
+      }
       // On intermediate high-speed tiles, resolve immediately before Pac-Man
       // can skip through an occupied tile. Defer the final tile until ghost
       // movement so the established one-tile swap/cross-over semantics remain.
-      if (m < pacIterations - 1 && resolvePacmanCollisions(pac)) return finish(true, true);
+      if (m < pacIterations - 1 && resolvePacmanCollisions(pac)) return finish('capture');
     }
 
     // Extra Pac-Men move one tile per step and collect independently. Their
@@ -836,18 +899,22 @@ export class PacmanEnvironment {
       const legal = DIRECTIONS.filter((d) => this.canMove(extraPac.pos, d));
       if (legal.length) this.moveEntity(extraPac.pos, legal[this.rng.int(legal.length)]);
       this.collectPelletAt(extraPac, false);
-      if (this.pelletsLeft <= 0) return finishWin();
+      if (this.pelletsLeft <= 0) {
+        if (!strict) return finishWin();
+        resolvePacmanCollisions(extraPac);
+      }
     }
 
     for (const ghost of this.ghosts) {
+      if (eatenGhosts?.has(ghost.id)) continue;
       // Tick edibleTimer and releaseDelay UNCONDITIONALLY each step. Before,
       // a ghost with releaseDelay > 0 also froze its edibleTimer — so a
       // power pellet eaten before all ghosts had released bestowed the full
       // edibility duration that began ticking only AFTER release. The ghost
       // then emerged already pre-loaded with maximum frightened time.
-      if (ghost.edibleTimer > 0) ghost.edibleTimer -= 1;
+      if (!strict && ghost.edibleTimer > 0) ghost.edibleTimer -= 1;
       if (ghost.releaseDelay > 0) {
-        ghost.releaseDelay -= 1;
+        if (!strict) ghost.releaseDelay -= 1;
         continue; // skip movement, but the timers above still tick
       }
       // Cruise Elroy (D3.11): Blinky (role 0) speeds up late-game when enabled.
@@ -871,7 +938,7 @@ export class PacmanEnvironment {
         let ghostEaten = false;
         for (const pacman of this.pacmen) {
           const collision = resolveCollision(pacman, ghost, pacPrevPositions.get(pacman.id), ghostPrev);
-          if (collision.primaryDied) return finish(true, true);
+          if (collision.primaryDied) return finish('capture');
           if (collision.ghostEaten) {
             ghostEaten = true;
             break;
@@ -890,14 +957,11 @@ export class PacmanEnvironment {
     // this tick without movement. Already-defeated secondary Pac-Men are
     // ignored, so this cannot double-apply a penalty.
     for (const pacman of this.pacmen) {
-      if (resolvePacmanCollisions(pacman)) return finish(true, true);
+      if (resolvePacmanCollisions(pacman)) return finish('capture');
     }
 
-    // N3: the win path is now handled earlier (before ghost movement) so a
-    // same-tick collision can't steal the win. We never reach here with
-    // pelletsLeft <= 0 from a normal flow — the old gated win-bonus block
-    // was removed as dead code.
-    return finish(this.stepCount >= this.params.maxEpisodeSteps);
+    if (strict && this.pelletsLeft <= 0) return finishWin();
+    return finish(this.stepCount >= this.params.maxEpisodeSteps ? 'timeout' : null);
   }
 }
 

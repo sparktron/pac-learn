@@ -1,3 +1,4 @@
+import { wrapPosition } from '../engine/types';
 import { SeededRng } from '../engine/prng';
 
 export interface MazeDefinition {
@@ -181,22 +182,39 @@ function findPowerPelletPositions(
   return out;
 }
 
-// Returns the set of tiles reachable from (sx,sy) over passable tiles
-// (0 = open, 2 = ghost-house floor), encoded as y*w+x. Walls (1) block.
-function reachableFrom(grid: number[][], sx: number, sy: number): Set<number> {
+// Only the components of tile 2 containing a ghost spawn are off limits.
+// Classic also uses 2 for pellet-free tunnel mouths.
+export function ghostHouseTilesFor({ grid, ghostStarts }: MazeDefinition): Set<string> {
+  const tiles = new Set<string>();
+  const visit = (x: number, y: number): void => {
+    if (grid[y]?.[x] !== 2) return;
+    const key = `${x},${y}`;
+    if (tiles.has(key)) return;
+    tiles.add(key);
+    visit(x + 1, y);
+    visit(x - 1, y);
+    visit(x, y + 1);
+    visit(x, y - 1);
+  };
+  ghostStarts.forEach(p => visit(p.x, p.y));
+  return tiles;
+}
+
+function reachableFrom(maze: MazeDefinition): Set<number> {
+  const { grid, pacStart: { x: sx, y: sy } } = maze;
+  const house = ghostHouseTilesFor(maze);
   const h = grid.length;
   const w = grid[0].length;
   const seen = new Set<number>();
   const passable = (x: number, y: number) =>
-    y >= 0 && y < h && x >= 0 && x < w && (grid[y][x] === 0 || grid[y][x] === 2);
+    y >= 0 && y < h && x >= 0 && x < w && (grid[y][x] === 0 || (grid[y][x] === 2 && !house.has(`${x},${y}`)));
   if (!passable(sx, sy)) return seen;
   const stack = [[sx, sy] as const];
   seen.add(sy * w + sx);
   while (stack.length) {
     const [x, y] = stack.pop()!;
     for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]] as const) {
-      const nx = x + dx;
-      const ny = y + dy;
+      const { x: nx, y: ny } = wrapPosition(w, h, x + dx, y + dy, maze.verticalTunnel);
       const k = ny * w + nx;
       if (passable(nx, ny) && !seen.has(k)) {
         seen.add(k);
@@ -253,7 +271,7 @@ export function validateMaze(m: MazeDefinition): string[] {
 
   // Reachability: every open (pellet-bearing) tile must be reachable from
   // pacStart, otherwise the level can never be won.
-  const reach = reachableFrom(grid, m.pacStart.x, m.pacStart.y);
+  const reach = reachableFrom(m);
   let unreachable = 0;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
@@ -419,7 +437,7 @@ export function generateMaze(seed: number, width = 21, height = 15, wallColor?: 
   const pacStart = findOpenNear(grid, 1, h - 2);
   const pp = findPowerPelletPositions(grid, w, h, pacStart);
 
-  return {
+  const maze: MazeDefinition = {
     id: `proc-${seed}`,
     name: `Procedural #${seed}`,
     grid,
@@ -434,6 +452,18 @@ export function generateMaze(seed: number, width = 21, height = 15, wallColor?: 
     ghostHouseExit: cy - 2 > 0 ? { x: cx, y: cy - 2 } : undefined,
     wallColor: wallColor ?? randomWallColor(rng),
   };
+  // Replacing the central 3×3 with a pen can cut the carved spanning tree.
+  // Reconnect its incident paths around the perimeter only on disconnected
+  // boards. Keep existing playable layouts, spawn positions and RNG unchanged.
+  const reach = reachableFrom(maze);
+  if (grid.some((row, y) => row.some((tile, x) => tile === 0 && !reach.has(y * w + x)))) {
+    for (let y = cy - 2; y <= cy + 2; y++) {
+      for (let x = cx - 2; x <= cx + 2; x++) {
+        if (x > 0 && y > 0 && x < w - 1 && y < h - 1 && grid[y][x] === 1) grid[y][x] = 0;
+      }
+    }
+  }
+  return maze;
 }
 
 function randomWallColor(rng: SeededRng): string {
@@ -473,3 +503,35 @@ PROC_SEEDS.forEach((seed, i) => {
   });
 });
 MAZES.length = STATIC_MAZES.length + PROC_SEEDS.length;
+
+/** Versioned, lossless key for the parts of a maze that affect play. */
+export function mazeGeometryFingerprint(maze: MazeDefinition): string {
+  const point = ({ x, y }: MazeDefinition['pacStart']) => [x, y];
+  return `maze@1:${JSON.stringify([
+    maze.grid.map(row => row.join('')),
+    point(maze.pacStart),
+    maze.ghostStarts.map(point),
+    maze.powerPelletPositions.map(point),
+    maze.ghostHouseExit ? point(maze.ghostHouseExit) : null,
+    maze.verticalTunnel ?? false,
+  ])}`;
+}
+
+export function mazeFingerprint(id: string): string | undefined {
+  const maze = MAZES.find(candidate => candidate.id === id);
+  return maze && mazeGeometryFingerprint(maze);
+}
+
+export function policyMazeProblem(
+  { mazeId, mazeFingerprint: stored }: { mazeId: string; mazeFingerprint?: unknown },
+  allowTransfer = false,
+): string | undefined {
+  if (stored !== undefined && typeof stored !== 'string') return 'mazeFingerprint must be a string';
+  if (allowTransfer) return undefined;
+  if (stored !== undefined && stored !== mazeFingerprint(mazeId)) return `maze fingerprint differs for "${mazeId}"`;
+  // The core review repaired these layouts while retaining their IDs.
+  if (stored === undefined && (mazeId === 'proc-102' || mazeId === 'proc-104')) {
+    return `legacy policy for "${mazeId}" has no maze fingerprint and its layout may differ`;
+  }
+  return undefined;
+}

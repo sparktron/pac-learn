@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { canonicalJson } from '../bench/manifest';
 import { createDefaultEnv, type EnvParams, type PacmanEnvironment } from '../env/environment';
 import { DEFAULT_TRAINING_PRESET } from '../rl/trainingPreset';
 
@@ -6,22 +7,16 @@ export interface GameEnv {
   env: PacmanEnvironment;
   params: EnvParams;
   setParams: Dispatch<SetStateAction<EnvParams>>;
+  applyEpisodeParams: () => void;
+  hasPendingParams: boolean;
   rewardPreset: string;
   setRewardPreset: Dispatch<SetStateAction<string>>;
 }
 
-/**
- * Owns the environment instance and the editable {@link EnvParams} (plus the
- * selected reward-preset name), and **live-applies** param edits to the env
- * without resetting it.
- *
- * N6: editing a reward field or a speed must NOT call `env.reset` — that would
- * kill the in-flight episode and wipe the trainer's progress while the user is
- * still typing. Structural resets (maze / ghost count / seed) and the
- * heatmap sync are handled by the training loop and `App` respectively.
- * Keeping this hook's effect first preserves the original effect ordering
- * (live-apply ran before the structural reset).
- */
+// The feature flags belong to the agent's schema and are applied when it is replaced.
+const episodeParams = ({ corridorExitFeature: _corridor, escapeFeatures: _escape, motionFeatures: _motion, ...params }: EnvParams) => params;
+
+/** Hold board edits until the controller is about to reset the environment. */
 export function useGameEnv(): GameEnv {
   const env = useMemo(() => createDefaultEnv(), []);
   // N16: structuredClone so params (and its nested reward object) shares no
@@ -32,8 +27,22 @@ export function useGameEnv(): GameEnv {
   );
   const [rewardPreset, setRewardPreset] = useState<string>(DEFAULT_TRAINING_PRESET.rewardPreset);
 
-  // Live-apply on every params change; NO env.reset (see N6 above).
-  useEffect(() => { env.setParams(params); }, [env, params]);
+  const draft = useRef(params);
+  const applied = useRef(params);
+  useLayoutEffect(() => { draft.current = params; }, [params]);
+  const applyEpisodeParams = useCallback(() => {
+    if (draft.current === applied.current) return;
+    const next = episodeParams(draft.current);
+    if (canonicalJson(next) !== canonicalJson(episodeParams(env.params))) {
+      env.setParams({ ...next, ghostAITypes: next.ghostAITypes });
+    }
+    applied.current = draft.current;
+  }, [env]);
+  const active = env.params;
+  const hasPendingParams = useMemo(
+    () => canonicalJson(episodeParams(params)) !== canonicalJson(episodeParams(active)),
+    [params, active],
+  );
 
-  return { env, params, setParams, rewardPreset, setRewardPreset };
+  return { env, params, setParams, applyEpisodeParams, hasPendingParams, rewardPreset, setRewardPreset };
 }

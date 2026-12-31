@@ -1,6 +1,7 @@
 import type { Action } from '../engine/types';
 import type { PacmanEnvironment } from './environment';
 import { CHASE_HORIZON, SCATTER_HORIZON } from './escapeRoutes';
+import { STRICT_RULES_VERSION } from './rulesVersion';
 
 /**
  * Route planners layered on the Dec 15 escape-distance guard.
@@ -46,7 +47,7 @@ const mix = (h: number, v: number) => Math.imul(h ^ (v | 0), 0x9e3779b1) >>> 0;
 
 /** Seed derived from the visible state only. Repeated identical states reuse
  * the same samples, so planner choices are deterministic and replayable. */
-function plannerSeed(env: PacmanEnvironment, sample: number) {
+export function plannerSeed(env: PacmanEnvironment, sample: number) {
   const p = env.getPacmen()[0].pos;
   let h = mix(0x811c9dc5, env.stepCount);
   h = mix(h, p.x * 64 + p.y);
@@ -72,6 +73,7 @@ const ACTION_NAMES = ['up', 'down', 'left', 'right'];
  */
 export function survivalDepth(root: PacmanEnvironment, depth: number, budget: { left: number }): number {
   let best = 0;
+  const strict = root.params.rulesVersion === STRICT_RULES_VERSION;
   const seen = new Set<string>();
   const dfs = (env: PacmanEnvironment, d: number): boolean => {
     if (d >= depth) return true;
@@ -84,12 +86,17 @@ export function survivalDepth(root: PacmanEnvironment, depth: number, budget: { 
       const child = i === legal.length - 1 ? env : env.plannerFork();
       budget.left--;
       const r = child.step(legal[i]);
-      if (r.info.captured) continue;
-      if (r.done) { best = depth; return true; }
+      if (r.outcome === 'capture') continue;
+      if (r.outcome === 'clear' || (!strict && r.outcome === 'timeout')) { best = depth; return true; }
       if (d + 1 > best) best = d + 1;
-      const key = `${d + 1}:${stateKey(child)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      if (r.outcome === 'timeout') continue;
+      // The legacy key aliases pellet layouts and RNG streams. Keep replay
+      // choices stable for v1, and enumerate distinct paths in v2.
+      if (!strict) {
+        const key = `${d + 1}:${stateKey(child)}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
       if (dfs(child, d + 1)) { best = depth; return true; }
     }
     return false;
@@ -109,7 +116,11 @@ export function survivalScores(env: PacmanEnvironment, legal: Action[], stats?: 
       const budget = { left: SURVIVAL.budget };
       const r = branch.step(action);
       budget.left--;
-      if (!r.info.captured) total += r.done ? SURVIVAL.depth + 1 : 1 + survivalDepth(branch, SURVIVAL.depth, budget);
+      if (r.outcome === 'clear' || (r.outcome === 'timeout' && env.params.rulesVersion !== STRICT_RULES_VERSION)) {
+        total += SURVIVAL.depth + 1;
+      } else if (r.outcome !== 'capture') {
+        total += r.outcome === 'timeout' ? 1 : 1 + survivalDepth(branch, SURVIVAL.depth, budget);
+      }
       if (stats) stats.nodes += SURVIVAL.budget - budget.left;
     }
     scores.set(action, total);

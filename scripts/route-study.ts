@@ -30,9 +30,8 @@ async function evaluate(source: string, decide: Decide, guarded: boolean) {
       const candidates = guarded ? env.getRouteActions() : legal;
       if (candidates.length < legal.length) filtered++;
       const action = await decide(candidates, () => ties.next());
-      const { done, info } = env.step(action);
-      if (!done) continue;
-      const outcome = info.captured ? 'capture' : info.pelletsLeft === 0 ? 'clear' : 'timeout';
+      const { outcome, info } = env.step(action);
+      if (outcome === null) continue;
       outcomes.push({ seed, outcome, steps: info.step, left: info.pelletsLeft });
       break;
     }
@@ -76,7 +75,7 @@ if (paths[0] === '--recovery') {
       const loaded = buildLinearAgent(JSON.parse(readFileSync(path, 'utf8')), { hyper: LINEAR_HYPER_DEFAULTS });
       requirePolicyEnv(loaded.schema, env.params);
       // This study runs the default observation; it cannot score feature variants.
-      if (loaded.schema.corridorExitFeature || loaded.schema.escapeFeatures) throw new Error('Expected default features in ' + path);
+      if (loaded.schema.corridorExitFeature || loaded.schema.escapeFeatures || loaded.schema.motionFeatures) throw new Error('Expected default features in ' + path);
       agent = loaded.agent;
     }
     for (const guarded of [false, true]) {

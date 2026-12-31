@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { expect, test } from 'vitest';
-import { configDifferences, resumeArgs } from '../scripts/lib/trainingState';
+import { resumeArgs } from '../scripts/lib/trainingState';
+import { configDifferences } from './bench/manifest';
 
 test('a resume keeps the saved flags and may only move limits and intervals', () => {
   const saved: Array<[string, string]> = [['alpha', '0.1'], ['trainingSteps', '100']];

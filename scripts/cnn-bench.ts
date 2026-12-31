@@ -220,26 +220,27 @@ const evaluatePanel = async (agent: CnnDqnAgent, panel: number, snapshots?: Snap
         previousAction = action;
         const result = evalEnv.step(action);
         done = result.done;
-        const { pelletsLeft, captured } = result.info;
-        if (!captured || pelletsLeft === 0) {
+        const { pelletsLeft } = result.info;
+        const { outcome } = result;
+        if (outcome !== 'capture') {
           reached30 ||= pelletsLeft <= 30;
           reached10 ||= pelletsLeft <= 10;
           reached60 ||= pelletsLeft <= 60;
         }
-        if (done) {
+        if (outcome !== null) {
           const gameScore = result.info.score - initialScore;
           const steps = result.info.step - initialStep;
           score += gameScore;
           length += steps;
           pellets.push(pelletsLeft);
-          if (pelletsLeft === 0) wins++;
-          else if (captured) captures++;
+          if (outcome === 'clear') wins++;
+          else if (outcome === 'capture') captures++;
           if (reached30) reach30++;
           if (reached10) reach10++;
           if (reached60) reach60++;
           outcomes?.push({
             seed: gameSeed, score: gameScore, steps, pelletsLeft,
-            outcome: pelletsLeft === 0 ? 'clear' : captured ? 'capture' : 'timeout',
+            outcome,
           });
         }
       }
@@ -425,7 +426,7 @@ const main = async (): Promise<void> => {
         console.log(`[progress] steps=${totalSteps} updates=${updates} wins=${trainingWins} elapsed=${((performance.now() - startedAt) / 1000).toFixed(0)}s`);
       }
       done = result.done;
-      if (done && result.info.pelletsLeft === 0) {
+      if (result.outcome === 'clear') {
         trainingWins++;
         if (fromFixture) fixtureWins++;
       }

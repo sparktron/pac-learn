@@ -66,6 +66,14 @@ describe('mergePolicies', () => {
     expect(() => mergePolicies([p])).toThrow(/visitTable/);
   });
 
+  test('rejects mixed maze or ghost count and saturates visit counters at uint32 max', () => {
+    const p = policy({ qTable: { K: [10, 50, 50, 50] }, visitTable: { K: [0x80000000, 0, 0, 0] } });
+    expect(() => mergePolicies([p, policy({ mazeId: 'arena' })])).toThrow(/mazeId/);
+    expect(() => mergePolicies([p, policy({ mazeFingerprint: 'different board' })])).toThrow(/mazeFingerprint/);
+    expect(() => mergePolicies([p, policy({ numGhostsEncoded: 3 })])).toThrow(/numGhostsEncoded/);
+    expect(mergePolicies([p, p]).merged.visitTable!.K[0]).toBe(0xffffffff);
+  });
+
   test('throws on empty input', () => {
     expect(() => mergePolicies([])).toThrow(/no policies/);
   });

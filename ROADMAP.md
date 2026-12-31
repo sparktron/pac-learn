@@ -1,5 +1,49 @@
 # Development Roadmap — Training Quality
 
+## 2026-12-31 — Diagnose neural policy instability
+
+[Checkpoint replays](test_history.md#2026-12-31--neural-motion-checkpoint-replay)
+showed a drop from 23.1% clears at 50k to 10.7% at 100k, alongside more
+reversals and pellet stalls. The 250k result was 7.2% versus 34.1% for
+linear motion. Keep the defaults. Next compare action rankings and Q margins
+at the same junctions from the 50k trajectories, especially for the seeds
+that regressed by 100k. Keep final-checkpoint scoring fixed.
+
+## 2026-12-30 — Learn interactions between local observations
+
+The all-legal motion model cleared 34.1% against 34.5% for A on shared
+development games. Keep defaults. Next compare a small shared per-action
+network on the same observations and rewards. Track gained and lost clears,
+especially where heading and available exits interact. Confirm gains on
+unused games before promotion.
+
+## 2026-12-29 — Independent play against ghosts
+
+[Learning review](LEARNING_REVIEW_2026-12-29.md). Keep the assisted reference.
+Fresh strict v2 A cleared 69/200 versus 68/200 for the fixed rule on the
+shared development panel. Next test heading, local geometry and timer
+inputs before adding offline risk supervision. Confirm on unused games before
+changing defaults or training adaptive ghosts.
+
+## 2026-12-23 — Full-board survival and adaptive opponents
+
+[Core review and ordered implementation plan](CORE_REVIEW_2026-12-23.md).
+Keep the assisted reference. Measure progress on full boards against fixed opponents.
+
+1. Phase 1 complete. Policy loads check maze fingerprints and rules version.
+   Run reuse verifies the resolved recipe, and exact resume uses the
+   policy-schema branch's training state. Observation reuse remains a
+   separate performance change.
+2. Phase 2 complete. Board edits apply between episodes and telemetry shows
+   effective filters and clipping. Strict v2 resolves pickup and contact
+   before clear and timeout, and retains frightened timers through the tick.
+   Legacy replay parity and strict planner scoring were checked separately.
+3. Compare all-legal Pac policies on matched step-based exploration schedules.
+   Test short-horizon danger and progress at junctions before more reward sweeps.
+4. Train optional ghosts against frozen Pac checkpoints. Track captures and
+   timeouts separately. Then alternate training against archived opponents
+   with a frozen cross-play evaluation and retention checks.
+
 ## 2026-12-17 — Learn when to accept a shorter escape route
 
 See the [review and implementation plan](ML_REVIEW_2026-12-17.md) for

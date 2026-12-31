@@ -40,20 +40,21 @@ arm() {
     G) echo "depth endgame 100" ;;
   esac
 }
+flags() { # ARM SEED STEPS → the bench flags of one run
+  local features filter clip
+  read -r features filter clip <<< "$(arm "$1")"
+  echo "algorithm=linear seed=$2 escapeFeatures=$features trainActions=$filter playActions=none tdClip=$clip" \
+    "eps=0.3 epsSteps=250000 epsEnd=0.07 epsMin=0.05 splitStreams=1 trainingSteps=$3 evalEvery=0 snapshotEvery=0"
+}
 check() { # RUN_DIR STEPS ARM SEED
-  local features filter clip recorded
-  read -r features filter clip <<< "$(arm "$3")"
-  case "$features" in 0) recorded=false ;; 1) recorded=true ;; *) recorded=$features ;; esac
-  vnode scripts/check-run.ts -- "$1" "$2" "$4" linear "$filter" \
-    escapeFeatures="$recorded" tdClip="$clip" epsSteps=250000 epsEnd=0.07 splitStreams=true
+  # shellcheck disable=SC2046 # one word per flag
+  vnode scripts/check-run.ts -- "$1" $(flags "$3" "$4" "$2")
 }
 train() { # ARM SEED
-  local run="$out/run/$1-$2" features filter clip
-  read -r features filter clip <<< "$(arm "$1")"
+  local run="$out/run/$1-$2"
   if [[ ! -e "$run" ]]; then
-    vnode scripts/overnight-bench.ts -- algorithm=linear seed="$2" escapeFeatures="$features" trainActions="$filter" \
-      playActions=none tdClip="$clip" eps=0.3 epsSteps=250000 epsEnd=0.07 epsMin=0.05 splitStreams=1 \
-      trainingSteps="$steps" evalEvery=0 snapshotEvery=0 outDir="$run"
+    # shellcheck disable=SC2046 # one word per flag
+    vnode scripts/overnight-bench.ts -- $(flags "$1" "$2" "$steps") outDir="$run"
   elif ! check "$run" "$steps" "$1" "$2" 2>/dev/null; then
     # Not done yet: only a finished screen run may be continued.
     (( steps > 50000 )) || { check "$run" "$steps" "$1" "$2"; return 1; }
@@ -78,7 +79,7 @@ job() { # KIND ARGS... : one logged job, named when it fails
     echo "[arms-2b] $* failed; log: $log" >&2; tail -n 5 "$log" >&2; return 1
   fi
 }
-export -f vnode arm check train evaluate job
+export -f vnode arm flags check train evaluate job
 run_all() { xargs -r -L 1 -P "${JOBS:-6}" bash -c 'job "$@"' _; }
 
 mkdir -p "$out/logs" "$out/run"

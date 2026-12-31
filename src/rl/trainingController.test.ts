@@ -17,6 +17,13 @@ const build = (params: Partial<Parameters<PacmanEnvironment['setParams']>[0]> = 
 };
 
 describe('TrainingController', () => {
+  test('evaluation rejects game seeds that truncate or wrap to other games', () => {
+    const { trainer } = build();
+    expect(() => trainer.evaluate(2, 0xffffffff)).toThrow(/Invalid evaluation range/);
+    expect(() => trainer.evaluate(1, 7.5)).toThrow(/Invalid evaluation range/);
+    expect(() => trainer.evaluate(1, 0xffffffff)).not.toThrow();
+  });
+
   test('evaluation uses held-out boards, honors seed overrides and counts timeouts', () => {
     const { trainer } = build({ maxEpisodeSteps: 1 });
     const spy = vi.spyOn(PacmanEnvironment.prototype, 'reset');

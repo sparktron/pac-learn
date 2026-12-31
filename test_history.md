@@ -2362,6 +2362,214 @@ done
 scripts/planner-panel.sh "$O/bundled-none" policies/linear-endgame-seed31.json none 153000000 1000 2
 ```
 
+## 2026-12-23 — Opponent replays and mechanics
+
+[Review](CORE_REVIEW_2026-12-23.md) · master `e7f8755` plus review changes · Node 22.23.5.
+Classic board, 290 collectibles, one Pac, two ghosts, full starts, default speeds and tile rules, 1,000-step cap. Frozen greedy policies, random ties from `gameSeed ^ 0xE0A1`, 100 shared development games 153000000–153000099 per row and opponent. The 3,600 outcomes reuse those 100 seeds.
+
+| Classic control | Play set | Clears | Captures | Timeouts | Steps | Filter narrowed | Filter forced |
+|---|---|---:|---:|---:|---:|---:|---:|
+| All weights zero | none | 0 | 100 | 0 | 4,630 | 0 | 0 |
+| All weights zero | verified-endgame | 0 | 4 | 96 | 99,168 | 52,189 | 43,156 |
+| Bundle 31 | none | 0 | 100 | 0 | 1,253 | 0 | 0 |
+| Bundle 31 | verified-endgame | 100 | 0 | 0 | 50,612 | 22,165 | 17,221 |
+
+For the same bundle without filters, Heatmap had 3 clears and 97 captures, Hybrid had 100 captures. The ten Gate 1 policies were trained for 250k steps against Classic, default reward, alpha 0.02, gamma 0.997, target sync 2,000, n-step 1, clip 0, epsilon 0.30 × 0.9995 per episode with floor 0.05. No training or play filter. F0 uses nine features. F1 adds five search-derived inputs. Cells give clears / captures / timeouts.
+
+| Policy | Classic | Heatmap | Hybrid |
+|---|---:|---:|---:|
+| F0-31 | 35 / 65 / 0 | 80 / 20 / 0 | 37 / 63 / 0 |
+| F0-43 | 35 / 65 / 0 | 80 / 20 / 0 | 37 / 63 / 0 |
+| F0-59 | 35 / 65 / 0 | 80 / 20 / 0 | 37 / 63 / 0 |
+| F0-71 | 35 / 65 / 0 | 80 / 20 / 0 | 36 / 64 / 0 |
+| F0-89 | 35 / 65 / 0 | 80 / 20 / 0 | 37 / 63 / 0 |
+| F1-31 | 93 / 7 / 0 | 100 / 0 / 0 | 94 / 6 / 0 |
+| F1-43 | 80 / 20 / 0 | 95 / 2 / 3 | 90 / 10 / 0 |
+| F1-59 | 85 / 15 / 0 | 99 / 1 / 0 | 82 / 18 / 0 |
+| F1-71 | 95 / 5 / 0 | 100 / 0 / 0 | 94 / 6 / 0 |
+| F1-89 | 93 / 7 / 0 | 96 / 1 / 3 | 97 / 3 / 0 |
+
+| F1 minus F0 | Gained clears | Lost clears | Difference, percentage points | Paired 95% interval |
+|---|---:|---:|---:|---:|
+| Classic | 286 | 15 | +54.2 | +44.4 to +63.6 |
+| Heatmap | 95 | 5 | +18.0 | +10.6 to +26.0 |
+| Hybrid | 290 | 17 | +54.6 | +44.6 to +64.4 |
+
+For each opponent, sum the five paired clear-indicator differences per game seed. Draw 100 seed clusters with replacement from the sorted list using Python `random.Random(23).choices`, reinitializing per opponent. Divide each sum by five to obtain percentage points. Sort 10,000 estimates and take ranks 250 and 9,750 (one-based). Intervals condition on these policies and do not capture retraining variance or selection on this panel.
+
+Reproduce from the repo root using the local Gate 1 archives. Without those archives, omit the ten paths to replay just the bundled policy. The original training commands are in [the independence plan](ML_INDEPENDENCE_PLAN.md).
+
+```bash
+source scripts/lib/node22.sh
+out=$(mktemp -d)
+node_modules/.bin/vite-node scripts/review-opponents.ts -- \
+  bench-out/indep/gate1/f{0,1}-{31,43,59,71,89}/policy-latest.json > "$out/replays.jsonl"
+node_modules/.bin/vite-node scripts/review-opponents.ts -- zero > "$out/zero.jsonl"
+wc -l "$out"/*.jsonl
+```
+
+Local artifacts in `bench-out/review-20261223/` (ignored by Git) include 3,400 rows in `replays.jsonl`, 200 in `zero.jsonl`, `SHA256SUMS`, the 20k-step controller check in `compare.ts`, `compare.log` and `parity/`, and tabular merge/reload runs in `tabular/` and `reloaded/`. The seed-7 controller and bench matched nine weights, epsilon, 28 episode lengths and scores, 24 training wins and 5/5 assisted greedy wins at 1M (519.2 moves, 9,374.67 score). Smoke only. No tuning or default promotion.
+
+## 2026-12-25 — Paired legacy and strict rule replays
+
+Frozen Gate 1 F1 policies, Classic ghosts, all legal actions, 100 shared
+development games per training seed (153000000–153000099). `planner-eval.ts`
+uses ties from the game seed XOR `0xE0A1`. Cells give clears / captures /
+timeouts. Reproduce by passing each policy under
+`bench-out/indep/gate1/f1-<seed>/policy-latest.json` to
+`vite-node scripts/planner-eval.ts -- OUT POLICY none 153000000 100`.
+Add `--rules 2` for the strict run. Artifacts are in
+`/tmp/pac-phase2-rules.hIgUQF/`.
+
+| Training seed | Legacy v1 | Strict v2 |
+|---|---:|---:|
+| 31 | 93 / 7 / 0 | 90 / 10 / 0 |
+| 43 | 80 / 20 / 0 | 87 / 12 / 1 |
+| 59 | 85 / 15 / 0 | 83 / 17 / 0 |
+| 71 | 95 / 5 / 0 | 98 / 2 / 0 |
+| 89 | 93 / 7 / 0 | 94 / 6 / 0 |
+| Total | 446 / 54 / 0 | 452 / 47 / 1 |
+
+42 capture-to-clear, 36 clear-to-capture, one capture-to-timeout, and 421
+unchanged outcomes. No strict capture in this panel had zero pellets
+remaining. All 500 legacy F1 rows and 100 separate assisted bundled-policy
+rows matched the core review archives on seed, outcome, steps and pellets
+remaining. These are repeated development seeds and the combined rules change.
+
+## 2026-12-29 — Independent play controls
+
+Current main checkout e7f8755 with local changes. Arm A from the observation-reuse worktree, 250k steps, training seeds 31/43/59/71/89. All legal moves, no escape inputs. Same 100 development seeds starting at 153000000 and tie seed XOR 0xE0A1. Cells are clears/captures/timeouts. First four columns of results count 500 plays each. The deterministic local rule with seeded ties runs once per board (100). Pellet-only repeats the same rule across all five members.
+
+| Opponent and rules | Learned | Ghost weights zero | Pellet only | Both pellet terms zero | Fixed local |
+|---|---|---|---|---|---|
+| Classic v1 | 163/337/0 | 0/500/0 | 0/500/0 | 3/496/1 | 35/65/0 |
+| Classic v2 | 169/331/0 | 0/500/0 | 0/500/0 | 0/493/7 | 36/64/0 |
+| Heatmap v1 | 357/143/0 | 15/485/0 | 15/485/0 | 3/59/438 | 80/20/0 |
+| Heatmap v2 | 399/101/0 | 20/480/0 | 20/480/0 | 9/59/432 | 82/18/0 |
+| Hybrid v1 | 163/337/0 | 0/500/0 | 0/500/0 | 0/493/7 | 37/63/0 |
+| Hybrid v2 | 183/317/0 | 0/500/0 | 0/500/0 | 0/477/23 | 37/63/0 |
+
+Classic learned clears by training seed were 29/35/35/29/35 under v1 and 30/36/36/31/36 under v2. Learned minus local differences by opponent (v1, v2) in points with paired 95% intervals were Classic −2.4 [−6.2, 1.4], −2.2 [−7.6, 3.0], Heatmap −8.6 [−12.6, −4.8], −2.2 [−5.6, 1.2], Hybrid −4.4 [−9.0, 0.4], −0.4 [−5.0, 4.4]. Average the five learned indicators per seed and subtract the local indicator. Resample 100 seed differences with replacement 10,000 times using Python random.Random(29).choices per comparison. Take ranks 250 and 9750 of their sums.
+
+Run on Node 22.23.5 from the main checkout with the local archives available.
+
+```bash
+node_modules/.bin/vite-node scripts/review-natural.ts -- .claude/worktrees/observation-reuse/bench-out/arms-2b/250k
+```
+
+Local evidence under `bench-out/natural-20261229/` includes protocol.txt, rows.jsonl (first 12,000), controls.jsonl (repeat plus 600 local controls), summary.txt and full.log. The repeat matched every original row. Count those games once.
+
+## 2026-12-29 — Fresh strict v2 baseline for independent play
+
+Run scripts/overnight-bench.ts via vite-node with seed per row and
+`rulesVersion=2 trainingSteps=250000 epsSteps=250000 epsEnd=0.07 eps=0.30 epsMin=0.05 splitStreams=1 trainActions=none playActions=none tdClip=0 evalPanels=153000000 evalEpisodes=200 evalEvery=999999 snapshotEvery=0`.
+Two Classic ghosts, default rewards, nine inputs. Development panel 153000000–153000199.
+
+| Seed | Random branch % | Single candidate | Clears | Captures | Timeouts |
+|---|---:|---:|---:|---:|---:|
+|31|15.8728|206|69|131|0|
+|43|15.6692|206|69|131|0|
+|59|15.8232|215|69|131|0|
+|71|15.7632|210|69|131|0|
+|89|15.7608|186|69|131|0|
+|Fixed local rule|—|—|68|132|0|
+
+Each learned policy gained three boards and lost two against the rule. Each had identical per-board outcome, length and pellets remaining to seed 31. Artifacts in bench-out/natural-strict-1798601633/full, with compare.ts and rows.jsonl in its parent.
+
+## 2026-12-30 — Motion inputs under strict rules
+
+Same flags as the preceding strict baseline plus motionFeatures=1. Three 50k screens (31, 43, 89) cleared 74, 72 and 73 games. Fresh 250k runs used the same five training seeds as A. Two Classic ghosts and 200 shared development games starting at 153000000. No action filter, corridor or escape graph, simulator labels or rollout during play. Nearest pellet BFS remains.
+
+| Training seed | Motion clears | Captures | Timeouts | Gained vs A | Lost vs A |
+|---|---:|---:|---:|---:|---:|
+|31|67|133|0|29|31|
+|43|70|130|0|29|28|
+|59|68|132|0|30|31|
+|71|67|133|0|30|32|
+|89|69|131|0|28|28|
+
+Frozen replay via scripts/eval-motion.ts followed by scripts/compare-motion.mjs on rows.jsonl. A and motion each use 5 × 200 rows, fixed uses 200. Motion 34.1%, A 34.5%, fixed 34.0%. Mean paired differences in points with 95% intervals from 20,000 game-cluster resamples conditional on members were −0.40 [−7.20, 6.30] vs A and +0.10 [−6.70, 7.00] vs fixed. See bench-out/motion-1798662819/{run.sh,50000,250000,rows.jsonl,results,probe.ts,probe-results} and bench-out/natural-strict-1798601633/full.
+
+## 2026-12-30 — Strict 50k search-feature and clipping screen
+
+Clean source `e906fbe`, Node 22.23.5, Linux x86-64. Classic ghosts, strict
+v2, full boards, all legal train and play actions, 50,000 environment steps
+and five matched training seeds. Each policy played games 153000000–153000199
+with random ties from game seed XOR `0xE0A1`. All bench clear and capture
+counts matched the subsequent frozen replays. Counts are clears / captures /
+timeouts.
+
+| Seed | A, nine features clip 0 | F, 14 features clip 0 | Fclip, 14 features clip 100 |
+|---|---:|---:|---:|
+| 31 | 69/131/0 | 172/28/0 | 126/42/32 |
+| 43 | 69/131/0 | 184/16/0 | 178/21/1 |
+| 59 | 80/120/0 | 170/30/0 | 180/20/0 |
+| 71 | 69/131/0 | 180/19/1 | 166/34/0 |
+| 89 | 69/131/0 | 161/39/0 | 179/21/0 |
+| Total | 356/644/0 | 867/132/1 | 829/138/33 |
+
+The fixed local rule cleared 68/200, and uniform and pellet-only both
+cleared 0/200. A led the fixed rule by 1.6 points (paired 95% interval
+−0.9 to +4.0). F gained 561 and lost 50 clears versus A (+51.1 points,
+paired 95% interval +44.6 to +57.4). Fclip gained 101 and lost 139 versus F
+(−3.8 points, interval −6.7 to −0.8). Intervals use 10,000 game-cluster
+bootstrap resamples conditional on these policies. Median pellets remaining
+at capture were 82 for A and 53 for both F arms. Every run requested 26.029%
+exploration. Observed random branches ranged from 25.786% to 26.312%.
+
+`bench-out/phase3-20261230-screen/` contains the preregistered hypothesis,
+exact flags, logs, checkpoints, manifests, per-game rows, controls, and
+`report.py`. Reproduce via `vite-node scripts/overnight-bench.ts` with the
+recorded flags and via `scripts/planner-eval.ts` with `none` on the resulting
+policies. F and Fclip use search-derived observations. The games are from the
+shared development panel.
+
+## 2026-12-31 — Reward-only neural motion experiment
+
+[Checkpoints and replay](experiments/neural-20261230/README.md). Run on Dec 30, Node 22.23.5, five concurrent CPU processes, working tree at e906fbe with local motion changes. Strict v2 Classic, two ghosts, 1,000-step cap, all legal moves, same rewards as motion with a uniform 0.01 multiplier. Each seed ran 250k steps, ε from 0.30 to 0.07 exponentially, floor 0.05. Seed s drives exploration and the first episode. Further episode draws use s XOR 0x5eed. Initialization uses s XOR 0x12345, replay s XOR 0xbadc0de and evaluation ties game seed XOR 0xe0a1. Shared 15→32 ReLU→1 DQN, γ 0.997, Adam 0.001, squared TD error, uniform replay of 16,384 transitions, batch 8 every 4 steps from step 512, hard target sync every 2,000 environment steps.
+
+| Seed | Clears | Captures | Timeouts | Clear rate |
+|---|---:|---:|---:|---:|
+|31|70|130|0|35.0%|
+|43|1|188|11|0.5%|
+|59|0|185|15|0%|
+|71|0|194|6|0%|
+|89|1|190|9|0.5%|
+|Total|72|887|41|7.2%|
+
+Frozen checkpoints on 153000000–153000199. Paired changes in points with 95% game-cluster bootstrap intervals (20,000 draws conditional on the five members) were −27.30 [−33.80, −21.00] vs A, −26.90 [−32.30, −21.60] vs linear motion, and −26.80 [−33.30, −20.50] vs fixed. Versus motion, 33 gained and 302 lost. Local raw evidence in bench-out/neural-1798663480/{protocol.txt,source.tgz,run.sh,neural-*/rows.jsonl,report,probe.ts,probe.jsonl}, references in bench-out/motion-1798662819/rows.jsonl.
+
+## 2026-12-31 — Neural motion checkpoint replay
+
+Replayed the 25 saved checkpoints at five intervals on the same 200 strict v2
+Classic development boards per seed with greedy legal moves and the original
+tie RNG. Each seed's 50k checkpoint was its baseline. Reversals count changes
+to the opposite action. Stalls count decisions at least 32 steps after the
+last pellet pickup. Both rates use all decisions as the denominator.
+
+| Training steps | Clears | Captures | Timeouts | Decisions | Reversals | Stall decisions | Median pellets left |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50,000 | 231 | 754 | 15 | 357,006 | 26,350 (7.38%) | 39,022 (10.93%) | 42 |
+| 100,000 | 107 | 871 | 22 | 353,443 | 39,050 (11.05%) | 63,335 (17.92%) | 80.5 |
+| 150,000 | 17 | 949 | 34 | 387,029 | 56,149 (14.51%) | 98,056 (25.34%) | 87 |
+| 200,000 | 82 | 896 | 22 | 381,575 | 48,778 (12.78%) | 77,683 (20.36%) | 71 |
+| 250,000 | 72 | 887 | 41 | 407,482 | 58,317 (14.31%) | 90,449 (22.20%) | 65 |
+
+| Seed | Clears at 50k / 100k / 150k / 200k / 250k | Reversal change, 50k → 250k (pp) | Stall change, 50k → 250k (pp) |
+|---:|:---|---:|---:|
+| 31 | 45 / 62 / 1 / 70 / 70 | +0.53 | +0.40 |
+| 43 | 20 / 1 / 2 / 2 / 1 | +12.88 | +6.09 |
+| 59 | 70 / 42 / 0 / 0 / 0 | +8.19 | +27.74 |
+| 71 | 85 / 0 / 0 / 0 / 0 | +11.39 | +23.04 |
+| 89 | 11 / 2 / 14 / 10 / 1 | +2.16 | +0.44 |
+
+The archived final outcomes matched byte for byte. The final first-20-board
+subset also matched all three diagnostic counts from the original probe.
+Local raw evidence, model hashes, commands and the analysis script are under
+`bench-out/neural-intervals-20261231/`. The development games were already
+used for comparisons. These are observed trajectories, so rates can change as
+policies visit different states and play games of different lengths.
+
 ## 2026-12-24 — Phase 2B: vote and arms A-F
 
 Revision `d525ea2` plus the phase 2B changes, Node 22.23.5, Classic, two ghosts,

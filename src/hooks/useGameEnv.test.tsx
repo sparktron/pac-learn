@@ -13,13 +13,27 @@ describe('useGameEnv', () => {
     expect(result.current.params.reward.pelletReward).toBe(5); // default preset
   });
 
-  test('live-applies param edits to the same env instance (no reset)', () => {
-    const { result } = renderHook(() => useGameEnv());
+  test('stages opponent, dynamics and rewards until the next board', () => {
+    const { result, rerender } = renderHook(() => useGameEnv());
     const envRef = result.current.env;
-    act(() => { result.current.setParams((p) => ({ ...p, maxEpisodeSteps: 555 })); });
-    expect(result.current.params.maxEpisodeSteps).toBe(555);
-    expect(result.current.env).toBe(envRef);               // same instance — not rebuilt
-    expect(result.current.env.params.maxEpisodeSteps).toBe(555); // applied via the effect
+    act(() => {
+      result.current.setParams((p) => ({
+        ...p, ghostAIType: 'hybrid', ghostPersonalities: [3], maxEpisodeSteps: 555,
+        enablePowerPellets: false, reward: { ...p.reward, pelletReward: 12 },
+      }));
+    });
+    expect(result.current.hasPendingParams).toBe(true);
+    expect(envRef.params).toMatchObject({ ghostAIType: 'classic', maxEpisodeSteps: 1000, enablePowerPellets: true });
+    expect(envRef.ghosts[0].aiType).toBe('classic');
+    act(() => {
+      result.current.applyEpisodeParams();
+      envRef.reset();
+    });
+    rerender();
+    expect(result.current.hasPendingParams).toBe(false);
+    expect(envRef.params).toMatchObject({ ghostAIType: 'hybrid', maxEpisodeSteps: 555, reward: { pelletReward: 12 } });
+    expect(envRef.ghosts[0]).toMatchObject({ aiType: 'hybrid', personality: 3 });
+    expect(envRef.powerPelletsLeft).toBe(0);
   });
 
   test('params.reward is a deep copy — edits do not corrupt the shared preset (N16)', () => {

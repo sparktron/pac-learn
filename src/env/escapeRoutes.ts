@@ -1,6 +1,7 @@
 import { DIRECTIONS, DIR_VEC, directionToAction, wrapPosition, type Vec2 } from '../engine/types';
 import type { EnvParams, GhostState, WorldState } from './environment';
 import { canPacmanEnter } from './pacmanTraversal';
+import { STRICT_RULES_VERSION } from './rulesVersion';
 
 // Dec 15 full-board screen. Long routes during chase reduce trapping.
 // Using that horizon during scatter instead caused frequent timeouts.
@@ -24,6 +25,7 @@ const PELLET_CAP = 40;
 
 // Restrict the approximation to the tested maze, speeds and collision rules.
 export function supportsRouteGuard(p: EnvParams): boolean {
+  if (p.rulesVersion === STRICT_RULES_VERSION) return false;
   return p.mazeId === 'pacman-classic' && p.numGhosts === 2 && p.numPacmen === 1
     && p.pacmanSpeed === 1 && p.ghostSpeed === 0.95 && !p.elroyEnabled
     && p.captureRules === 'tile' && p.ghostAIType === 'classic' && !p.corridorExitFeature

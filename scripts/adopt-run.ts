@@ -11,8 +11,8 @@
  *     (scripts/planner-eval.ts, same planner) reproduces every row exactly:
  *     all captures and timeouts plus CLEARS clears (default: every game).
  * Then manifest.json is written, marked `adopted`, with code, runtime and
- * training environment unknown and the evidence recorded. From then on a
- * stale or replaced checkpoint is caught by check-run like any other run's.
+ * training environment unknown and the evidence recorded. Archived reports
+ * can verify the checkpoint hash. Reuse for new runs requires a full recipe.
  *
  * Limit: replay checks behaviour, not identity. Different training seeds of
  * one arm can play every game of a panel identically (A-31 and A-43 of

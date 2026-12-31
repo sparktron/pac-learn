@@ -10,21 +10,18 @@
  */
 import { readFileSync, renameSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { deserialize, serialize } from 'node:v8';
-import { canonicalJson, type RunManifest } from '../../src/bench/manifest';
+import type { RunManifest } from '../../src/bench/manifest';
 import type { EnvironmentState } from '../../src/env/environment';
 import type { LinearTrainingState, SerializedLinearPolicy } from '../../src/rl/linearQlearning';
-import type { TabularTrainingState } from '../../src/rl/qlearning';
-import type { Decision } from '../../src/rl/trainingController';
+import type { SerializedPolicy, TabularTrainingState } from '../../src/rl/qlearning';
+import type { Decision, TrainingStats } from '../../src/rl/trainingController';
 
-export const TRAINING_STATE_SCHEMA = 'pac-learn/training-state@1';
+export const TRAINING_STATE_SCHEMA = 'pac-learn/training-state@2';
 export const TRAINING_STATE_FILE = 'training-state.bin';
 
 /** Flags that may change on resume: they decide when to stop, report or save,
  *  not what is learned. Limits count from the start of the original run. */
 export const RESUME_FLAGS = ['episodes', 'trainingSteps', 'durationMin', 'reportEvery', 'snapshotEvery'];
-
-/** Sums over the run's decisions (see `exploration` in overnight-bench.ts). */
-export interface ExplorationCounts { requested: number; random: number; randomChoice: number; singleCandidate: number }
 
 export interface TrainingState {
   schema: typeof TRAINING_STATE_SCHEMA;
@@ -35,19 +32,17 @@ export interface TrainingState {
   code: RunManifest['code'];
   resumed: NonNullable<RunManifest['resumed']>;
   agent: LinearTrainingState | TabularTrainingState;
-  /** Linear only: rebuilds the agent of a warm-started run without its original file. */
-  policy: SerializedLinearPolicy | null;
+  /** Metadata to resolve a warm start's recipe without its original file. */
+  source: { sha256: string; policy: SerializedLinearPolicy | SerializedPolicy } | null;
   env: EnvironmentState;
   /** What the last step computed for the next one; null at an episode start.
    *  Missing from older files: the resume then computes it from the board. */
   decision?: Decision | null;
   rng: number;
-  /** Position of the episode-seed stream; only with splitStreams=1. */
   episodeRng?: number;
-  /** Missing from older files, which did not count it. */
-  exploration?: ExplorationCounts | null;
+  exploration?: { requested: number; random: number; randomChoice: number; singleCandidate: number } | null;
   counters: { totalSteps: number; episodes: number; totalWins: number; lastEvalStep: number; elapsedMs: number; episodeElapsedMs: number };
-  stats: { episodeScores: number[]; episodeLengths: number[]; epsilons: number[] };
+  stats: TrainingStats;
   panelWinRates: number[];
   /** CSV sizes at the save. Later rows belong to steps the resume repeats. */
   csvBytes: Record<string, number>;
@@ -84,13 +79,10 @@ export const resumeArgs = (saved: TrainingState['args'], given: ReadonlyMap<stri
   return merged;
 };
 
-export const configDifferences = (saved: Record<string, unknown>, now: Record<string, unknown>): string[] =>
-  [...new Set([...Object.keys(saved), ...Object.keys(now)])]
-    .filter(key => canonicalJson(saved[key] ?? null) !== canonicalJson(now[key] ?? null)).sort();
-
 /** Cut the CSVs back to the saved step. Checks every file before changing any. */
 export const trimCsvs = (sizes: ReadonlyArray<{ path: string; bytes: number }>): void => {
   for (const { path, bytes } of sizes) {
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error(`invalid saved byte count for ${path}`);
     const size = statSync(path).size; // throws when missing
     if (size < bytes) throw new Error(`${path} has ${size} bytes, fewer than the ${bytes} at the save`);
   }

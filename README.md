@@ -431,6 +431,50 @@ on 50 full-board games without interrupting the training episode. The bench
 scores exact episode checkpoints and the final saved policy when evaluation
 is enabled. Set `evalEvery=0` to disable evaluation.
 
+Opponent, movement, pellet, and reward edits take effect on the next board.
+Telemetry starts a new statistics segment when those settings take effect and
+shows the active opponent, requested and effective train/play filters, and
+TD clip. The route guard runs only within its validated settings. The default
+clip follows the requested training filter, so opponent changes preserve it
+when a filter becomes unavailable. For headless comparisons across settings,
+pass the same `trainActions`, `playActions`, and `tdClip` to each run.
+
+**Episode rules** selects legacy v1 or strict v2. Under v2, pickup applies
+before contact and a clear takes priority over timeout only after contact
+has resolved. A frightened or release timer of 1 remains in effect until
+the end of that tick. Legacy v1 is the default for old policies and replays.
+Select v2 in the headless bench with `rulesVersion=2`. An explicit
+`--rules 2` in `scripts/planner-eval.ts` evaluates the same frozen weights
+under v2 with `none` as the planner. The legacy route guard is unavailable
+under v2. Strict observations include per-ghost timing, and the optional
+CNN `heading-timers` layout adds frightened and release planes.
+
+### Bench checkpoints and run reuse
+
+`resume=<outDir>` restores the saved board, random streams, exploration,
+weights, pending updates, and counters from `training-state.bin` inside that
+directory. The bench writes it at each snapshot and at exit. You can extend
+the original run's total `trainingSteps`, `episodes` or `durationMin` and
+change the reporting and snapshot intervals. Use one writer per output directory.
+The state file is local to the recorded training implementation and Node runtime.
+
+```bash
+node_modules/.bin/vite-node scripts/overnight-bench.ts -- outDir=bench-out/example trainingSteps=2500
+node_modules/.bin/vite-node scripts/overnight-bench.ts -- resume=bench-out/example trainingSteps=5000
+node_modules/.bin/vite-node scripts/check-run.ts -- bench-out/example trainingSteps=5000
+```
+
+Pass the same training and evaluation options to `check-run.ts` that you would
+pass to a fresh run. The check requires a completed run, a matching resolved
+recipe, and the policy recorded in its manifest. Older manifests without the
+full recipe can still document archived results.
+
+`loadPolicy=<file>` starts a new run from portable weights. Use
+`transferPolicy=<file>` with an explicit `maze=<id>` to train those weights
+on a different layout. New policy files record their maze geometry and rules
+version. Legacy policies for the repaired `proc-102` and `proc-104` mazes
+require explicit transfer because their geometry cannot be verified.
+
 ### 🧪 Reproducible learning smoke
 
 Run the deterministic regression check locally.

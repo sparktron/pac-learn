@@ -1,6 +1,6 @@
 /// <reference types="node" /> // the jobs.sh test spawns bash; src/ tsconfig lists only vitest types
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
@@ -129,4 +129,28 @@ describe('scripts/lib/jobs.sh', () => {
     expect(r.stdout.trim().split('\n')).toEqual(['rc=0', 'rc=0']);
     expect(r.stderr).toBe('');
   });
+});
+
+describe('overnight bench inputs', () => {
+  test.each([
+    ['ghostAIType=hybrid', 'Unknown bench option'],
+    ['preset=misspelled', 'Unknown preset'],
+    ['evalPanels=4294967295', 'Invalid panel range'],
+    ['tdClip=-1', 'tdClip must be nonnegative'],
+  ])('rejects %s before touching existing results', (flag, message) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pac-bench-input-'));
+    try {
+      const manifest = join(dir, 'manifest.json');
+      writeFileSync(manifest, 'previous result');
+      const run = spawnSync(process.execPath, [
+        resolve('node_modules/vite-node/dist/cli.mjs'), 'scripts/overnight-bench.ts', '--',
+        'trainingSteps=1', 'evalEvery=0', 'evalEpisodes=2', 'outDir=' + dir, flag,
+      ], { encoding: 'utf8' });
+      expect(run.status).not.toBe(0);
+      expect(run.stderr).toContain(message);
+      expect(readFileSync(manifest, 'utf8')).toBe('previous result');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20000);
 });
