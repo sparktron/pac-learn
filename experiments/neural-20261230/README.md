@@ -17,7 +17,12 @@ done
 ```
 
 Omit the final JSON argument to train from scratch. Every 50,000 steps the
-trainer saves inference weights. Only the 250,000-step checkpoint is scored.
+trainer saves inference weights and automatically scores the final checkpoint.
+To score an intermediate checkpoint, pass its path as the third argument.
+Append `--diagnostics` to also write `diagnostics.jsonl` with per-game counts
+of decisions, reversals and decisions at least 32 steps since pellet pickup.
+Use a separate output directory per training step.
+
 The model has a shared 32-unit ReLU hidden layer with a scalar Q output.
 The existing constant input supplies the hidden bias. Q-values use hundredths
 of the original reward. Actions are all legal moves. The pellet direction

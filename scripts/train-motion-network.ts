@@ -1,14 +1,18 @@
-// vite-node scripts/train-motion-network.ts -- OUTPUT_DIR SEED [FROZEN_CHECKPOINT]
+// vite-node scripts/train-motion-network.ts -- OUTPUT_DIR SEED [FROZEN_CHECKPOINT [--diagnostics]]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SeededRng } from '../src/engine/prng';
+import { reverseAction, type Action } from '../src/engine/types';
 import { PacmanEnvironment } from '../src/env/environment';
 import { encodeMoves, MotionNetwork, networkConfig as cfg, type Experience } from '../src/rl/motionNetwork';
 import { sha256 } from './lib/provenance';
 
-const [root, memberArg, checkpoint] = process.argv.slice(2);
+const [root, memberArg, checkpoint, diagnosticArg, ...extraArgs] = process.argv.slice(2);
 const member = Number(memberArg);
-if (!root || !Number.isSafeInteger(member)) throw new Error('Expected OUTPUT_DIR SEED [FROZEN_CHECKPOINT]');
+const diagnostics = diagnosticArg === '--diagnostics';
+if (!root || !Number.isSafeInteger(member) || extraArgs.length || (diagnosticArg && !diagnostics)) {
+  throw new Error('Expected OUTPUT_DIR SEED [FROZEN_CHECKPOINT [--diagnostics]]');
+}
 const dir = join(root, 'neural-' + member);
 mkdirSync(dir);
 const steps = 250000;
@@ -63,7 +67,7 @@ if (!checkpoint) {
 
 // Evaluate a reloaded checkpoint, with no replay, exploration or updates.
 const raw = readFileSync(checkpoint ?? join(dir, 'model-' + steps + '.json'), 'utf8');
-const { config, weights } = JSON.parse(raw);
+const { config, weights, step } = JSON.parse(raw);
 if (config?.format !== cfg.format || config.features !== cfg.features || config.member !== member
   || !config.params?.motionFeatures || config.params.rulesVersion !== 2
   || config.params.escapeFeatures || config.params.corridorExitFeature) {
@@ -74,20 +78,37 @@ const hash = sha256(raw);
 const test = new PacmanEnvironment();
 test.setParams(config.params);
 const rows = [];
+const diagnosticRows = [];
 for (let seed = 153000000; seed < 153000200; seed++) {
   const rng = new SeededRng(seed ^ 0xe0a1);
   let state = test.reset(seed);
+  let previousAction: Action | undefined;
+  let reversals = 0;
+  let stalledDecisions = 0;
   for (;;) {
     const actions = test.getLegalActionIndices();
     const i = frozen.greedy(encodeMoves(state, actions), rng);
-    const result = test.step(actions[i]);
+    const action = actions[i];
+    if (diagnostics) {
+      if (previousAction !== undefined && action === reverseAction(previousAction)) reversals++;
+      if (test.stepCount - test.lastPelletStep >= 32) stalledDecisions++;
+      previousAction = action;
+    }
+    const result = test.step(action);
     if (result.done) {
       rows.push({ arm: 'neural', member, hash, seed, outcome: result.outcome,
         steps: result.info.step, left: result.info.pelletsLeft });
+      if (diagnostics) {
+        diagnosticRows.push({ member, hash, seed, checkpointStep: step,
+          decisions: result.info.step, reversals, stalledDecisions });
+      }
       break;
     }
     state = result.obs;
   }
 }
 writeFileSync(join(dir, 'rows.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+if (diagnostics) {
+  writeFileSync(join(dir, 'diagnostics.jsonl'), diagnosticRows.map(row => JSON.stringify(row)).join('\n') + '\n');
+}
 console.log('clears', rows.filter(row => row.outcome === 'clear').length);
