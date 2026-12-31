@@ -2,6 +2,7 @@
 // A_DIR/A-31 and MOTION_DIR/motion-31 etc. contain policy-latest.json.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { assertClean, checkGameSeeds } from '../src/bench/integrity';
 import { SeededRng } from '../src/engine/prng';
 import { PacmanEnvironment } from '../src/env/environment';
 import { buildLinearAgent } from '../src/rl/policySchema';
@@ -13,6 +14,8 @@ const games = Number(count);
 if (!candidate || !Number.isSafeInteger(first) || !Number.isSafeInteger(games) || games <= 0) {
   throw new Error('Expected A_DIR MOTION_DIR [firstSeed] [games]');
 }
+// The generator reads a seed as 32 bits, so larger labels would replay other games.
+assertClean(checkGameSeeds([first, first + games - 1], 'game seeds'), 'eval-motion');
 for (const member of [31, 43, 59, 71, 89]) {
   for (const arm of ['A', 'motion', 'fixed']) {
     if (arm === 'fixed' && member !== 31) continue;

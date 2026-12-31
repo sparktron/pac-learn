@@ -12,13 +12,14 @@ import { SeededRng } from '../src/engine/prng';
 import { DIRECTIONS } from '../src/engine/types';
 import { PacmanEnvironment } from '../src/env/environment';
 import { EscapeRoutes } from '../src/env/escapeRoutes';
-import { LinearQLearningAgent, extractFeatures, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
+import { extractFeatures } from '../src/rl/linearQlearning';
+import { buildLinearAgent, preparePolicyEnv } from '../src/rl/policySchema';
 
 const [outDir, policyPath, ...seedArgs] = process.argv.slice(2);
 if (!outDir || !policyPath || !seedArgs.length) throw new Error('Expected OUT_DIR POLICY.json SEED...');
-const policy: SerializedLinearPolicy = JSON.parse(readFileSync(policyPath, 'utf8'));
-const agent = new LinearQLearningAgent(policy.hyper);
-if (!agent.load(policy, 2)) throw new Error('invalid policy');
+const policy = JSON.parse(readFileSync(policyPath, 'utf8'));
+const loaded = buildLinearAgent(policy, { hyper: policy.hyper });
+const { agent } = loaded;
 const weights = policy.weights[0];
 mkdirSync(outDir, { recursive: true });
 
@@ -116,6 +117,7 @@ const report: string[] = ['# Failure forensics', '', `Policy: \`${policyPath}\``
 const summary: unknown[] = [];
 for (const seed of seedArgs.map(Number)) {
   const env = new PacmanEnvironment();
+  preparePolicyEnv(env, loaded);
   env.reset(seed);
   const ties = new SeededRng(seed ^ 0xE0A1);
   const snaps: { env: Env; ties: SeededRng }[] = [];

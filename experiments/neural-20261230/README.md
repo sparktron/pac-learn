@@ -5,6 +5,10 @@ stores the weights, seed and settings. The GUI linear policy loader uses a
 different format. The networks scored 72/1,000 clears on 200 shared development
 games. Keep all seeds together when reporting performance.
 
+That score is from the board used before the Classic ghost-house doorway was
+closed. The commands below now play the closed board, where the same checkpoints
+clear 93/1,000 of those games. Do not compare the two scores.
+
 Replay the frozen networks from the repository root using Node 22 and installed
 dependencies. Choose an empty output directory for every run.
 

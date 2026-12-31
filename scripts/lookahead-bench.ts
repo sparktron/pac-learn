@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { PacmanEnvironment } from '../src/env/environment';
-import { LinearQLearningAgent, type SerializedLinearPolicy } from '../src/rl/linearQlearning';
+import { buildLinearAgent, preparePolicyEnv } from '../src/rl/policySchema';
 import { SeededRng } from '../src/engine/prng';
 import type { Action } from '../src/engine/types';
 import { captureFeatures } from './capture-features';
@@ -9,9 +9,9 @@ const [policyPath, modelPath, outputPath, mode, firstArg, gamesArg, studentPath]
 if (!policyPath || !modelPath || !outputPath || !['baseline', 'hindsight', 'sampled', 'student'].includes(mode) || (mode === 'student' && !studentPath)) throw new Error('usage: lookahead-bench POLICY MODEL OUTPUT baseline|hindsight|sampled|student FIRST_SEED GAMES [STUDENT]');
 const first = Number(firstArg), games = Number(gamesArg);
 if (!Number.isSafeInteger(first) || !Number.isSafeInteger(games) || games < 1) throw new Error('invalid game range');
-const policy = JSON.parse(readFileSync(policyPath, 'utf8')) as SerializedLinearPolicy;
-const agent = new LinearQLearningAgent(policy.hyper);
-if (!agent.load(policy, 2)) throw new Error('invalid policy');
+const policy = JSON.parse(readFileSync(policyPath, 'utf8'));
+const loaded = buildLinearAgent(policy, { hyper: policy.hyper });
+const { agent } = loaded;
 const [w1, b1, w2, b2] = JSON.parse(readFileSync(modelPath, 'utf8')).runs.spatial[0].parameters as [number[][], number[], number[], number];
 const student = studentPath ? JSON.parse(readFileSync(studentPath, 'utf8')).parameters as [number[][], number[], number[], number] : undefined;
 function risk(x: number[]): number {
@@ -24,6 +24,8 @@ function risk(x: number[]): number {
   return 1 / (1 + Math.exp(-z));
 }
 const env = new PacmanEnvironment(), replay = new PacmanEnvironment();
+preparePolicyEnv(env, loaded);
+preparePolicyEnv(replay, loaded);
 const rows: object[] = [];
 const decisions: object[] = [];
 let calls = 0;

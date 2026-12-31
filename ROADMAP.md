@@ -56,12 +56,63 @@ This order supersedes the December 15 next steps. Retain the assisted default.
    browser and measure observation reuse. Test the existing five policies by
    action vote. Compare depth alone, all five features, clipping and guarded
    training with a matched exploration schedule.
+   - **Done:** separate action sets, and policy files that set their own
+     features, maze and ghost count in the GUI, bench and tools (schema 8
+     checked in the browser). GUI and bench training match exactly in four
+     setups (`src/benchParity.test.tsx`, runs in CI).
+     A stopped bench run can be continued exactly with `resume=<outDir>`;
+     `loadPolicy=` and the GUI are documented as warm starts.
+     Training steps reuse the observation and moves already computed by the
+     previous step: 32% less CPU for linear and 18% for tabular, with identical
+     results.
+     The arm comparisons are finished (`scripts/arms-2b.sh`; journal entry
+     2026-12-24 and 2026-12-25). Research candidate: arm G, escape depth only,
+     trained behind the endgame filter with TD clip 100: 98.8% unfiltered clears
+     on the 153M development panel. It ties arm E (all five inputs, 98.9%) and
+     needs about 30% less training CPU. The interval still allows a loss of 0.7
+     points to E, so keep E as the comparison. Majority voting was no better than
+     the best single policy. No default changed: with the production filter on, no
+     arm gains 2 points.
+   - Phase 3 uses G as the reference as well as B. G's inputs still come from
+     the escape search, so report it as feature-assisted.
 3. Learn 4/8/16-step risk and progress on learner decisions, including risks
    taken in successful games. Score paired gains and lost clears.
+   - **Done:** 100-game cost pilot (journal entry 2026-12-29). Labels are cheap
+     (about 16 ms per state) and eight futures are enough. Learn from B: G has
+     almost no avoidable 16-step risk.
+   - **Done:** full games where B chooses from the eight-future labels directly:
+     96.6% clears against 73.4% for B alone and 89.6% behind the escape filter. This
+     needs the simulator at every move, so it is an upper bound.
+   - **Done:** the same test on arm A, which has no escape inputs: 98.0% clears
+     against 33.0% alone. G alone clears 99.4% of those games, so do not fit a model
+     to improve B or to beat G.
+   - **Done:** 361,120 labelled states from A's own and label-guided games
+     (183000000–183000999, split by game number; see the journal).
+   - **On hold:** fitting one small risk model without escape inputs on them. Even
+     perfect labels leave A behind G, and G's escape search is fast
+     enough in the browser (item 5). Judge it by full games on new seeds against A alone, A behind
+     the escape filter and G alone. A's five policies play only three different ways.
 4. Only if justified, distill into a model without escape-search inputs.
    Report feature-assisted and search-independent results separately.
 5. Confirm one frozen challenger on unused games and check browser performance
    before promoting any recipe. All panels in the review are development data.
+   - **Done, not promoted:** G ties the default behind verified-endgame on 25,000 new
+     games (99.60% against 99.56%, +0.04 points, -0.11 to 0.19) with more captures (79
+     against 66). Without a filter it clears 98.65%, under the 99.5% target. Browser
+     p95 is 0.5 ms for both. Defaults unchanged (journal entry 2026-12-29).
+6. Reduce the losses the play filter still allows.
+   - **Done:** all 45 timeouts in 25,000 games have a ghost circling the two-tile
+     pocket at the ghost-house door of the classic maze. Closing it in memory removes
+     them, but clears stay level (99.61% against 99.56%) and captures do not fall (97
+     against 66). A shorter stall delay does not help (journal entry 2026-12-29).
+   - **Done:** the default recipe retrained on the closed maze, 25,000 new games: 99.59%
+     against 99.53% now, no timeouts, no significant change in clears. Captures probably
+     rise a little (journal entry 2026-12-30).
+   - **Done:** the pocket is closed in the classic maze, as a correction of the board and
+     not for a better score. Compare new scores only with closed-maze ones. The bench
+     manifest fingerprint tells the boards apart; policy files do not (journal entry
+     "Closing the ghost-door pocket", 2026-12-30). `src/mazes/mazes.ts` also has other
+     uncommitted edits in the main checkout, to be merged with this.
 
 ## 2026-12-15 (later) — Next phase after the planner study
 

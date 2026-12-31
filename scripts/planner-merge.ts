@@ -53,6 +53,11 @@ const summary = {
   nodesPerGame: rows.reduce((a, r) => a + r.nodes, 0) / n,
   latencyUs: { p50: pctUs(0.5), p95: pctUs(0.95), p99: pctUs(0.99), p999: pctUs(0.999), max: Math.max(...shards.map(s => s.latency.maxUs)),
     mean: shards.reduce((a, s) => a + s.summary.meanDecisionUs * s.latency.decisions, 0) / decisions },
+  ...(shards[0].summary.vote ? { vote: {
+    members: shards[0].summary.vote.members,
+    agreement: shards[0].summary.vote.agreement.map((_: number, i: number) => shards.reduce((a, s) => a + s.summary.vote.agreement[i], 0)),
+    ties: shards.reduce((a, s) => a + s.summary.vote.ties, 0),
+  } } : {}),
   failures: rows.filter(r => r.outcome !== 'clear').map(r => `${r.seed}:${r.outcome}:${r.left}`),
 };
 console.log(JSON.stringify(summary));

@@ -2569,3 +2569,303 @@ Local raw evidence, model hashes, commands and the analysis script are under
 `bench-out/neural-intervals-20261231/`. The development games were already
 used for comparisons. These are observed trajectories, so rates can change as
 policies visit different states and play games of different lengths.
+
+## 2026-12-24 — Phase 2B: vote and arms A-F
+
+Revision `d525ea2` plus the phase 2B changes, Node 22.23.5, Classic, two ghosts,
+1,000 steps. Greedy play, 1,000 games per training seed. Cells are
+clears/captures/timeouts. Arms are defined in the journal entry of this date.
+
+Vote of the five Gate 1 f1 policies (equal votes go to the earliest member):
+
+| Policy | 153M none | 174M none | 153M verified-endgame | 174M verified-endgame |
+|---|---:|---:|---:|---:|
+| Vote | 909/91/0 | 909/91/0 | 997/2/1 | 995/0/5 |
+| Seed 71 (chosen on 153M) | 951/45/4 | 949/49/2 | - | 997/0/3 |
+
+Vote against each member on 174M, points: 31 -1.1, 43 +6.8, 59 +8.2, 71 -4.0, 89 -1.8.
+
+Arms, 250,000 steps, 153M:
+
+| Arm | Play filter | 31 | 43 | 59 | 71 | 89 |
+|---|---|---:|---:|---:|---:|---:|
+| A | none | 309/691/0 | 350/650/0 | 350/650/0 | 310/690/0 | 350/650/0 |
+| B | none | 907/87/6 | 511/442/47 | 422/578/0 | 904/93/3 | 880/120/0 |
+| C | none | 921/78/1 | 959/41/0 | 971/27/2 | 905/95/0 | 918/82/0 |
+| D | none | 911/89/0 | 913/83/4 | 894/106/0 | 910/88/2 | 911/83/6 |
+| E | none | 985/10/5 | 992/6/2 | 989/10/1 | 989/7/4 | 989/9/2 |
+| F | none | 0/1000/0 | 0/1000/0 | 0/1000/0 | 0/1000/0 | 0/1000/0 |
+| A | verified-endgame | 994/3/3 | 999/1/0 | 999/1/0 | 994/3/3 | 999/1/0 |
+| B | verified-endgame | 989/5/6 | 992/1/7 | 990/4/6 | 997/1/2 | 995/1/4 |
+| C | verified-endgame | 998/0/2 | 999/0/1 | 995/3/2 | 995/3/2 | 995/3/2 |
+| D | verified-endgame | 999/1/0 | 998/2/0 | 996/4/0 | 1000/0/0 | 996/1/3 |
+| E | verified-endgame | 992/4/4 | 995/4/1 | 994/6/0 | 996/3/1 | 993/5/2 |
+| F | verified-endgame | 998/0/2 | 998/0/2 | 998/0/2 | 998/0/2 | 998/0/2 |
+| A | escape | 955/7/38 | 992/1/7 | 992/1/7 | 934/7/59 | 992/1/7 |
+| B | escape | 897/11/92 | 761/6/233 | 858/11/131 | 922/2/76 | 993/3/4 |
+| C | escape | 986/5/9 | 984/1/15 | 990/4/6 | 966/6/28 | 966/6/28 |
+| D | escape | 952/2/46 | 910/6/84 | 988/8/4 | 911/6/83 | 900/4/96 |
+| E | escape | 985/10/5 | 992/6/2 | 989/10/1 | 989/7/4 | 989/9/2 |
+| F | escape | 985/5/10 | 985/5/10 | 985/5/10 | 985/5/10 | 985/5/10 |
+
+Screen, 50,000 steps, seeds 31/43/89, first 200 games, totals of 600:
+
+| Arm | none | verified-endgame | escape |
+|---|---:|---:|---:|
+| A | 211/389/0 | 600/0/0 | 594/0/6 |
+| B | 346/180/74 | 595/2/3 | 411/1/188 |
+| C | 544/56/0 | 600/0/0 | 599/0/1 |
+| D | 556/40/4 | 598/1/1 | 551/2/47 |
+| E | 595/1/4 | 598/1/1 | 595/1/4 |
+| F | 0/600/0 | 598/0/2 | 589/2/9 |
+
+Training cost and exploration. CPU is the median of four alternating
+100,000-step runs, seed 31. Fractions are of all 250,000-step decisions, five seeds;
+the requested random fraction was 0.158 for every arm.
+
+| Arm | Steps per CPU s | Random with a choice | One allowed move | Episodes | Training clears |
+|---|---:|---:|---:|---:|---:|
+| A | 40,005 | 0.158 | 0.001 | 21,559 | 12 |
+| B | 21,464 | 0.158 | 0.001 | 16,329 | 79 |
+| C | 35,695 | 0.158 | 0.001 | 15,125 | 85 |
+| D | 21,301 | 0.158 | 0.001 | 16,181 | 57 |
+| E | 19,774 | 0.103 | 0.351 | 2,212 | 2,177 |
+| F | 31,932 | 0.102 | 0.355 | 2,194 | 2,156 |
+
+Browser time per action choice, microseconds, seed-31 policies on E's states, no
+filter, three rounds of four games, 64 copies per timing, load average about 12:
+
+| Arm | Mean | p50 | p95 |
+|---|---:|---:|---:|
+| A | 6.5-7.0 | 3.1 | 25.0-26.6 |
+| B | 14.7-15.5 | 10.9 | 37.5-42.2 |
+| C | 8.4-8.8 | 6.2 | 26.6-28.1 |
+| E | 14.7-15.2 | 10.9 | 37.5-40.6 |
+| F | 6.4-6.8 | 3.1 | 25.0-26.6 |
+
+With the verified-endgame filter, p95 was 0.55-0.60 ms for C and 0.60-0.65 ms for
+B: route search dominates.
+
+```bash
+scripts/arms-2b.sh screen bench-out/arms-2b
+scripts/arms-2b.sh full bench-out/arms-2b
+```
+
+## 2026-12-25 — Phase 2B: arm G (depth only, endgame training filter, clip 100)
+
+Revision `f7aa0f3` plus the arm G line in `scripts/arms-2b.sh`. Setup and cells as
+in the 2026-12-24 entry: 250,000 steps, 153M, clears/captures/timeouts.
+
+| Arm | Play filter | 31 | 43 | 59 | 71 | 89 |
+|---|---|---:|---:|---:|---:|---:|
+| G | none | 989/3/8 | 992/4/4 | 991/3/6 | 984/7/9 | 985/9/6 |
+| G | verified-endgame | 998/1/1 | 998/0/2 | 998/0/2 | 998/0/2 | 998/0/2 |
+| G | escape | 982/6/12 | 985/5/10 | 985/5/10 | 984/5/11 | 985/5/10 |
+
+Behind each filter, two of G's five policies play identically.
+
+Exploration, all 250,000-step decisions: random with a choice 0.102, one allowed
+move 0.356, 2,190 episodes, 2,159 training clears.
+
+Training cost, seed 31, median of four alternating 100,000-step runs, steps per CPU
+second: B 28,218, C 44,106, E 24,588, G 34,933. Compare these only with each other;
+the 2026-12-24 figures were taken under a different load.
+
+```bash
+scripts/arms-2b.sh full bench-out/arms-2b
+```
+
+## 2026-12-29 — Phase 3 cost pilot (risk labels)
+
+Revision `9b86d88` plus the collector. Policies `bench-out/arms-2b/250k/{B,G}-*`, 100
+shared games from 181000000, no play filter, 16-step horizon, up to four decisions of
+each kind per game. Risk figures: futures 32–63 of 64. "Avoidable" means the move
+chosen on futures 0–31 cuts capture risk by at least 25 points; 95% intervals resample games.
+
+| Arm | Kind | Decisions | Labelled | Risk at 4 / 8 / 16 steps | Avoidable | Mean cut: 8 futures / 32 / longest escape |
+|---|---|---:|---:|---|---|---|
+| B | risky | 9,333 | 1,982 | 0.55 / 2.59 / 5.02% | 4.57% (3.43–5.84) | 3.14 / 3.35 / 1.99 |
+| B | stall | 20,542 | 1,150 | 0.13 / 0.32 / 0.70% | 0.51% (0.03–1.51) | 0.14 / 0.24 / 0.00 |
+| B | junction | 42,470 | 2,000 | 0.03 / 0.14 / 0.43% | 0.54% (0.26–0.86) | 0.28 / 0.30 / 0.00 |
+| B | ordinary | 162,351 | 2,000 | 0.09 / 0.27 / 0.57% | 0.27% (0.08–0.51) | 0.17 / 0.18 / 0.00 |
+| B | all, weighted | 234,696 | 7,132 | 0.10 / 0.35 / 0.73% | 0.51% (0.32–0.75) | 0.30 / 0.33 / 0.08 |
+| G | risky | 404 | 391 | 1.24 / 1.24 / 1.46% | 1.49% (0.00–3.89) | 1.36 / 1.36 / 1.36 |
+| G | all, weighted | 254,243 | 5,922 | 0.01 / 0.01 / 0.05% | 0.01% (0.00–0.03) | 0.01 / 0.01 / 0.00 |
+
+```bash
+source scripts/lib/node22.sh
+mkdir -p bench-out/risk-pilot/f8 bench-out/risk-pilot/f64
+for n in 8 64; do for p in {B,G}-{31,43,59,71,89}; do
+  node node_modules/vite-node/dist/cli.mjs scripts/collect-risk-data.ts -- \
+    bench-out/arms-2b/250k/$p/policy-latest.json bench-out/risk-pilot/f$n/$p.jsonl 181000000 100 $n 4
+done; done
+python3 scripts/risk-pilot-report.py bench-out/risk-pilot
+```
+
+## 2026-12-29 — B playing from its own risk labels (upper bound for phase 3)
+
+Revision `7a3926c` plus `scripts/risk-label-play.ts`. 100 shared games from 182000000,
+eight futures of 16 steps, no other play filter. Clears/captures/timeouts per seed:
+
+| Mode | 31 | 43 | 59 | 71 | 89 |
+|---|---:|---:|---:|---:|---:|
+| none | 93/7/0 | 49/41/10 | 42/58/0 | 96/4/0 | 87/13/0 |
+| escape | 88/2/10 | 79/0/21 | 89/2/9 | 93/0/7 | 99/0/1 |
+| lowest | 98/2/0 | 88/2/10 | 98/2/0 | 99/0/1 | 100/0/0 |
+| margin | 99/1/0 | 81/2/17 | 97/3/0 | 99/1/0 | 99/1/0 |
+| random | 91/9/0 | 34/63/3 | 26/74/0 | 93/7/0 | 89/11/0 |
+
+Random rates per seed: 0.0732%, 0.4602%, 0.6203%, 0.0543%, 0.1048%. Label play cost about
+7 s per game with 12 jobs on a busy machine; the whole run took 118 CPU minutes.
+
+```bash
+source scripts/lib/node22.sh
+# MODE: none, escape, lowest, margin, or random followed by the rate above
+node node_modules/vite-node/dist/cli.mjs scripts/risk-label-play.ts -- \
+  bench-out/arms-2b/250k/B-31/policy-latest.json bench-out/risk-play/B-31-MODE-182000000.json 182000000 100 MODE
+python3 scripts/risk-play-report.py bench-out/risk-play
+```
+
+## 2026-12-29 — A playing from its own risk labels, with G alone as reference
+
+Same script, settings and games as the B entry above. Clears/captures/timeouts:
+
+| Policy and mode | 31 | 43 | 59 | 71 | 89 |
+|---|---:|---:|---:|---:|---:|
+| A none | 32/68/0 | 33/67/0 | 33/67/0 | 34/66/0 | 33/67/0 |
+| A escape | 97/0/3 | 98/0/2 | 98/0/2 | 91/1/8 | 98/0/2 |
+| A lowest | 98/2/0 | 98/2/0 | 98/2/0 | 98/2/0 | 98/2/0 |
+| A margin | 95/5/0 | 95/5/0 | 95/5/0 | 95/5/0 | 95/5/0 |
+| A random | 13/87/0 | 17/83/0 | 17/83/0 | 12/88/0 | 17/83/0 |
+| G none | 99/1/0 | 99/1/0 | 100/0/0 | 100/0/0 | 99/1/0 |
+
+Random rates: 1.2242%, 1.1692%, 1.1692%, 1.2434%, 1.1692%. A's seeds 43, 59 and 89 share
+a rate; the five A policies play three different ways. Label play cost 1.8 s per game
+with ten jobs; the main batch took 3m13s and 35 CPU minutes. Data: `bench-out/risk-play-a/`.
+
+## 2026-12-29 — Risk dataset on arm A (phase 3)
+
+A policies 31, 43, 71; games 183000000–183000999; eight futures of 16 steps; up to 20
+decisions of each kind per game. Checked by `scripts/risk-data-check.py`.
+
+| Source, split | Games | Clears / captures | States | 2+ fewer captures possible |
+|---|---:|---:|---:|---:|
+| own, training | 1,800 | 545 / 1,255 | 100,581 | 5,351 |
+| own, calibration | 600 | 164 / 436 | 33,661 | 1,888 |
+| own, development | 600 | 193 / 407 | 33,737 | 1,680 |
+| guided, training | 1,800 | 1,726 / 74 | 116,606 | 1,741 |
+| guided, calibration | 600 | 578 / 22 | 38,273 | 657 |
+| guided, development | 600 | 581 / 19 | 38,262 | 591 |
+
+```bash
+source scripts/lib/node22.sh
+# add "guided" as the last argument for guided games; 100 games per file
+node node_modules/vite-node/dist/cli.mjs scripts/collect-risk-data.ts -- \
+  bench-out/arms-2b/250k/A-31/policy-latest.json bench-out/risk-data-a/A-31-own-183000000.jsonl 183000000 100 8 20
+python3 scripts/risk-data-check.py bench-out/risk-data-a 183000000 1000
+```
+
+## 2026-12-29 — Confirmation of arm G against the default (184000000–184004999)
+
+Clears / captures / timeouts per training seed, 5,000 games each. The panel is now opened.
+
+| Player | 31 | 43 | 59 | 71 | 89 |
+|---|---:|---:|---:|---:|---:|
+| Default, verified-endgame | 4979/13/8 | 4979/13/8 | 4979/13/8 | 4985/11/4 | 4967/16/17 |
+| G, verified-endgame | 4976/19/5 | 4981/15/4 | 4981/15/4 | 4981/15/4 | 4981/15/4 |
+| Default + depth, verified-endgame | 4981/15/4 | 4977/18/5 | 4977/18/5 | 4974/21/5 | 4977/18/5 |
+| G, no filter | 4933/37/30 | 4929/36/35 | 4937/32/31 | 4931/35/34 | 4932/33/35 |
+| Default + depth, no filter | 4944/25/31 | 4919/51/30 | 4928/44/28 | 4927/37/36 | 4917/54/29 |
+
+Paired games won / lost against the default: G 84/73, default + depth 99/102, G without a
+filter 93/320, default + depth without a filter 99/353. With the filter, 58 distinct games
+were lost by at least one default policy (37 by one, 10 by three, 11 by four, none by all
+five) and 41 by at least one G policy (22 by one, 17 by four, 2 by all five).
+
+Browser move choice, seed-31 policies. Each row is one run in which the named policy drives
+and all three are timed on its states. Mean/p50/p95/p99/max.
+
+| Filter | Driver | Default | G | Default + depth |
+|---|---|---:|---:|---:|
+| verified-endgame, µs | Default | 155/0/500/2800/5000 | 164/50/500/2800/4500 | 157/50/500/2800/3950 |
+| verified-endgame, µs | G | 150/0/450/2700/4100 | 144/50/450/2500/4250 | 152/50/450/2750/4700 |
+| verified-endgame, µs | Default + depth | 141/0/450/2650/4700 | 144/50/450/2750/4550 | 142/50/500/2600/4350 |
+| none, µs | Default + depth | 4.7/3.1/17.2/37.5/56.3 | 6.1/4.7/18.8/40.6/59.4 | 6.1/4.7/18.8/39.1/59.4 |
+| none, µs | G | 6.3/3.1/31.3/57.8/65.6 | 7.6/4.7/32.8/59.4/67.2 | 7.6/4.7/32.8/59.4/67.2 |
+| none, µs | Default + depth | 4.6/3.1/15.6/51.6/70.3 | 6.0/3.1/17.2/54.7/71.9 | 6.1/3.1/18.7/54.7/71.9 |
+
+```bash
+source scripts/lib/node22.sh
+# escapeFeatures=0 for the default, depth for default + depth
+node node_modules/vite-node/dist/cli.mjs scripts/overnight-bench.ts -- escapeFeatures=depth seed=31 \
+  trainingSteps=250000 evalEvery=0 snapshotEvery=0 outDir=bench-out/confirm-184/run/depth-31
+scripts/planner-panel.sh bench-out/confirm-184/eval/depth-ve-31 \
+  bench-out/confirm-184/run/depth-31/policy-latest.json verified-endgame 184000000 5000 5
+```
+
+## 2026-12-29 — Filter losses and the ghost-door pocket (opened panel 184000000–184004999)
+
+Default policies, clears / captures / timeouts per training seed, 5,000 games each, verified-endgame.
+
+| Maze | 31 | 43 | 59 | 71 | 89 | Won / lost |
+|---|---:|---:|---:|---:|---:|---:|
+| Current | 4979/13/8 | 4979/13/8 | 4979/13/8 | 4985/11/4 | 4967/16/17 | |
+| Pocket closed | 4983/17/0 | 4983/17/0 | 4983/17/0 | 4985/15/0 | 4969/31/0 | 111/97 |
+
+Stall delay on the same 25,000 games with the endgame filter, paired against delay 40.
+
+| Delay | Clears / captures / timeouts | Won / lost |
+|---:|---:|---:|
+| 8 | 24,836 / 118 / 46 | 114 / 97 |
+| 15 | 24,813 / 118 / 69 | 78 / 84 |
+| 25 | 24,819 / 121 / 60 | 39 / 39 |
+| 40 (current) | 24,819 / 136 / 45 | |
+
+Verified-endgame variants on the 111 lost games only (66 captures, 45 timeouts). These counts
+ignore new losses, so do not use them to choose a setting.
+
+| Variant | Captures saved | Timeouts saved |
+|---|---:|---:|
+| 8 samples | 6 | 0 |
+| Budget 1000 | 0 | 0 |
+| Depth 24 | 5 | 0 |
+| Depth 24, 8 samples | 11 | 0 |
+| Radius 10 | 0 | 0 |
+| Stall delay 15 | 15 | 31 |
+| Stall delay 80 | 8 | 7 |
+
+Artifacts: `bench-out/filter-losses/` (`door/closed.ts` patches the maze in memory,
+`door/sum.py` prints the paired totals, `trace/loop.ts` counts door loops).
+
+```bash
+source scripts/lib/node22.sh
+node node_modules/vite-node/dist/cli.mjs scripts/filter-loss-trace.ts -- \
+  bench-out/confirm-184/run/default-89/policy-latest.json bench-out/confirm-184/eval/default-ve-89/merged.json
+```
+
+## 2026-12-30 — Default recipe retrained on the closed maze (185000000–185004999)
+
+*Later the same day the closed maze became the classic maze. `closed.ts` patches the old
+board, so the commands below need commit `1ec371c`. On the new board the ordinary scripts
+give the same policies and games without it.*
+
+Clears / captures / timeouts per training seed, 5,000 games each, verified-endgame. The panel
+is now opened.
+
+| Arm | 31 | 43 | 59 | 71 | 89 | Distinct games lost |
+|---|---:|---:|---:|---:|---:|---:|
+| Current | 4980/13/7 | 4980/13/7 | 4980/13/7 | 4975/13/12 | 4968/22/10 | 64 |
+| Old player, closed maze | 4982/18/0 | 4982/18/0 | 4982/18/0 | 4982/18/0 | 4964/36/0 | 59 |
+| Retrained | 4980/20/0 | 4982/18/0 | 4974/26/0 | 4980/20/0 | 4982/18/0 | 47 |
+
+Paired games won / lost: retrained against current 112/97, retrained against old player on
+the closed maze 68/62, old player on the closed maze against current 110/101.
+
+`closed.ts` changes tiles (13,12) and (14,12) in memory, then runs the named script.
+
+```bash
+source scripts/lib/node22.sh
+CLOSED_SCRIPT=overnight-bench node node_modules/vite-node/dist/cli.mjs bench-out/closed-185/closed.ts -- \
+  seed=31 trainingSteps=250000 evalEvery=0 snapshotEvery=0 outDir=bench-out/closed-185/run/31
+bench-out/closed-185/eval.sh retrained 31 0   # arm, training seed, 250-game shard 0-19
+```
