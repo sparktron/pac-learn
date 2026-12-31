@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest';
+import { afterEach, expect, test } from 'vitest';
+import { STATIC_MAZES } from '../mazes/mazes';
 import { PacmanEnvironment, defaultParams } from '../env/environment';
 import { SeededRng } from '../engine/prng';
 import { FrozenLookaheadPlayer, incompatibleLookahead } from './frozenPlayer';
@@ -8,7 +9,11 @@ import { LINEAR_HYPER_DEFAULTS } from './hyperDefaults';
 import type { SerializedLinearPolicy } from './linearQlearning';
 import type { Action } from '../engine/types';
 
+const doorway = STATIC_MAZES[0].grid[12];
+afterEach(() => { doorway[13] = doorway[14] = 2; });
+
 test('frozen browser player matches headless actions through termination and leaves live RNG untouched', () => {
+  doorway[13] = doorway[14] = 0; // the archive was played before the house doorway was closed
   const planner = new SeededRng(876215);
   // Original frozen confirmation artifact (before the shared-code extraction).
   const archived = [

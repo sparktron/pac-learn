@@ -64,9 +64,11 @@ This order supersedes the December 15 next steps. Retain the assisted default.
    - **Done:** the default recipe retrained on the closed maze, 25,000 new games: 99.59%
      against 99.53% now, no timeouts, no significant change in clears. Captures probably
      rise a little (journal entry 2026-12-30).
-   - **Open choice:** close the pocket as a correction of the board, not for a better
-     score. It makes old scores and saved policies incomparable, so it needs a maze
-     version, and `src/mazes/mazes.ts` has other uncommitted edits in the main checkout.
+   - **Done:** the pocket is closed in the classic maze, as a correction of the board and
+     not for a better score. Compare new scores only with closed-maze ones. The bench
+     manifest fingerprint tells the boards apart; policy files do not (journal entry
+     "Closing the ghost-door pocket", 2026-12-30). `src/mazes/mazes.ts` also has other
+     uncommitted edits in the main checkout, to be merged with this.
 
 ## 2026-12-15 (later) — Next phase after the planner study
 
