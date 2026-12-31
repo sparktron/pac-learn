@@ -2490,6 +2490,40 @@ Same flags as the preceding strict baseline plus motionFeatures=1. Three 50k scr
 
 Frozen replay via scripts/eval-motion.ts followed by scripts/compare-motion.mjs on rows.jsonl. A and motion each use 5 × 200 rows, fixed uses 200. Motion 34.1%, A 34.5%, fixed 34.0%. Mean paired differences in points with 95% intervals from 20,000 game-cluster resamples conditional on members were −0.40 [−7.20, 6.30] vs A and +0.10 [−6.70, 7.00] vs fixed. See bench-out/motion-1798662819/{run.sh,50000,250000,rows.jsonl,results,probe.ts,probe-results} and bench-out/natural-strict-1798601633/full.
 
+## 2026-12-30 — Strict 50k search-feature and clipping screen
+
+Clean source `e906fbe`, Node 22.23.5, Linux x86-64. Classic ghosts, strict
+v2, full boards, all legal train and play actions, 50,000 environment steps
+and five matched training seeds. Each policy played games 153000000–153000199
+with random ties from game seed XOR `0xE0A1`. All bench clear and capture
+counts matched the subsequent frozen replays. Counts are clears / captures /
+timeouts.
+
+| Seed | A, nine features clip 0 | F, 14 features clip 0 | Fclip, 14 features clip 100 |
+|---|---:|---:|---:|
+| 31 | 69/131/0 | 172/28/0 | 126/42/32 |
+| 43 | 69/131/0 | 184/16/0 | 178/21/1 |
+| 59 | 80/120/0 | 170/30/0 | 180/20/0 |
+| 71 | 69/131/0 | 180/19/1 | 166/34/0 |
+| 89 | 69/131/0 | 161/39/0 | 179/21/0 |
+| Total | 356/644/0 | 867/132/1 | 829/138/33 |
+
+The fixed local rule cleared 68/200, and uniform and pellet-only both
+cleared 0/200. A led the fixed rule by 1.6 points (paired 95% interval
+−0.9 to +4.0). F gained 561 and lost 50 clears versus A (+51.1 points,
+paired 95% interval +44.6 to +57.4). Fclip gained 101 and lost 139 versus F
+(−3.8 points, interval −6.7 to −0.8). Intervals use 10,000 game-cluster
+bootstrap resamples conditional on these policies. Median pellets remaining
+at capture were 82 for A and 53 for both F arms. Every run requested 26.029%
+exploration. Observed random branches ranged from 25.786% to 26.312%.
+
+`bench-out/phase3-20261230-screen/` contains the preregistered hypothesis,
+exact flags, logs, checkpoints, manifests, per-game rows, controls, and
+`report.py`. Reproduce via `vite-node scripts/overnight-bench.ts` with the
+recorded flags and via `scripts/planner-eval.ts` with `none` on the resulting
+policies. F and Fclip use search-derived observations. The games are from the
+shared development panel.
+
 ## 2026-12-31 — Reward-only neural motion experiment
 
 [Checkpoints and replay](experiments/neural-20261230/README.md). Run on Dec 30, Node 22.23.5, five concurrent CPU processes, working tree at e906fbe with local motion changes. Strict v2 Classic, two ghosts, 1,000-step cap, all legal moves, same rewards as motion with a uniform 0.01 multiplier. Each seed ran 250k steps, ε from 0.30 to 0.07 exponentially, floor 0.05. Seed s drives exploration and the first episode. Further episode draws use s XOR 0x5eed. Initialization uses s XOR 0x12345, replay s XOR 0xbadc0de and evaluation ties game seed XOR 0xe0a1. Shared 15→32 ReLU→1 DQN, γ 0.997, Adam 0.001, squared TD error, uniform replay of 16,384 transitions, batch 8 every 4 steps from step 512, hard target sync every 2,000 environment steps.

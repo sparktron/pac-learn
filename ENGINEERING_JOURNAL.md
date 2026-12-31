@@ -4502,6 +4502,36 @@ or terminal values against a full-fork oracle before enabling them for play.
 
 **Surprise and decision.** Across the first 20 boards per member, removing one new weight at a time at the same observed states with identical tie draws changed 4, 58, 55, 66, 0 and 1 decisions respectively out of 32,790 multi-option decisions. These are local sensitivities, not counterfactual full-game outcomes. All members penalized oncoming headings and rewarded receding ones. Keep this model opt-in. Test nonlinear combinations of these observations next. Measure whether a signal changes consequential decisions before adding more inputs.
 
+## 2026-12-30 — Establish Phase 3 search-feature and clipping references
+
+**Hypothesis.** Adding five search-derived inputs would improve 50k clears
+over nine features with clip 0, under the same strict-v2 training recipe.
+A tie or decline would refute the screen hypothesis. Compare clip 100
+against clip 0 separately with the same 14 inputs.
+
+**Method.** Started from a clean detached copy of `e906fbe` and left the
+concurrent motion-feature edits in the main checkout outside this comparison.
+Used the December 29 step-based schedule, split episode RNG, five training
+seeds, two Classic ghosts and the 200-game development panel. The exact
+arguments were saved before training in
+`bench-out/phase3-20261230-screen/protocol.txt`. The preflight caught the
+dependency symlink appearing as untracked. Only the clone's local exclude
+file changed to account for it, and the source cleanliness check then passed.
+
+**Observed.** [Raw counts](test_history.md#2026-12-30--strict-50k-search-feature-and-clipping-screen)
+show 356, 867 and 829 clears per 1,000 evaluations for A, F and Fclip.
+Frozen replay counts matched the training bench. Clip 100 lost 38 net
+clears and increased timeouts from one to 33. Thirty-two timeouts came from
+one member. The two CNN test timeouts in the parallel check passed on a
+separate nine-test run. Typecheck and the full 469-test rerun passed with the default test timeout raised to 30 seconds.
+
+**Interpretation and decision.** The early advantage supports F as a
+search-assisted reference at this budget. It does not establish that Pac
+can learn the same decisions directly from local observations. The clipping
+result warrants tracking timeout breakdown by training seed. Keep current
+production defaults and carry the reference into the independent-learning
+comparison. Both arms use the same fixed development games and stop at 50k.
+
 ## 2026-12-31 — Test nonlinear motion scoring against the linear controls
 
 **Hypothesis and setup.** A shared reward-only Q network should improve clear rate by at least two points over A, linear motion and fixed, with fewer captures, at most half a point more timeouts and gains in four of five seeds. The new training script uses the same 15 measurements and legal actions. See test_history.md for hyperparameters, RNG streams and panel. The optimizer, replay and reward units also changed, so this comparison cannot isolate network architecture.
