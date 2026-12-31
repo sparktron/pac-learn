@@ -1,0 +1,29 @@
+# Independent motion network
+
+These five final checkpoints are research artifacts for the headless runner. Each
+stores the weights, seed and settings. The GUI linear policy loader uses a
+different format. The networks scored 72/1,000 clears on 200 shared development
+games. Keep all seeds together when reporting performance.
+
+Replay the frozen networks from the repository root using Node 22 and installed
+dependencies. Choose an empty output directory for every run.
+
+```bash
+out=$(mktemp -d)
+for seed in 31 43 59 71 89; do
+  node node_modules/vite-node/dist/cli.mjs scripts/train-motion-network.ts -- \
+    "$out" "$seed" "experiments/neural-20261230/seed-$seed.json"
+done
+```
+
+Omit the final JSON argument to train from scratch. Every 50,000 steps the
+trainer saves inference weights. Only the 250,000-step checkpoint is scored.
+The model has a shared 32-unit ReLU hidden layer with a scalar Q output.
+The existing constant input supplies the hidden bias. Q-values use hundredths
+of the original reward. Actions are all legal moves. The pellet direction
+still uses the standard nearest-pellet search. There is no escape simulation.
+
+For paired analysis, generate the baseline file with
+`scripts/eval-motion.ts -- A_DIR MOTION_DIR` via vite-node, redirecting stdout
+to baseline.jsonl. The training flags and seed lists are in test_history.md.
+Run `node scripts/compare-motion.mjs baseline.jsonl "$out"/neural-*/rows.jsonl`.

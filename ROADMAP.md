@@ -1,5 +1,20 @@
 # Development Roadmap — Training Quality
 
+## 2026-12-31 — Diagnose neural policy instability
+
+[Five neural checkpoints](experiments/neural-20261230/README.md) averaged
+7.2% clears versus 34.1% for linear motion. Keep the defaults. Next replay
+the saved 50k intervals on paired development games to locate when reversals
+and gaps in pellet collection increase. Keep final-checkpoint scoring fixed.
+
+## 2026-12-30 — Learn interactions between local observations
+
+The all-legal motion model cleared 34.1% against 34.5% for A on shared
+development games. Keep defaults. Next compare a small shared per-action
+network on the same observations and rewards. Track gained and lost clears,
+especially where heading and available exits interact. Confirm gains on
+unused games before promotion.
+
 ## 2026-12-29 — Independent play against ghosts
 
 [Learning review](LEARNING_REVIEW_2026-12-29.md). Keep the assisted reference.

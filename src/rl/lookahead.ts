@@ -20,7 +20,7 @@ export function score(x: number[], [w, b, v, c]: Head) {
 export function loadAgent(policy: SerializedLinearPolicy) {
   const { agent, schema } = buildLinearAgent(policy, { hyper: policy.hyper });
   requirePolicyEnv(schema, defaultParams);
-  if (schema.corridorExitFeature || schema.escapeFeatures) throw new Error('Expected a linear policy with the default features');
+  if (schema.motionFeatures || schema.corridorExitFeature || schema.escapeFeatures) throw new Error('Expected a linear policy with the default features');
   return agent;
 }
 

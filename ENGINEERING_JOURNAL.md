@@ -4493,3 +4493,19 @@ or terminal values against a full-fork oracle before enabling them for play.
 **Validation.** See test_history.md for flags and bench-out/natural-strict-1798601633 for artifacts. The 50k smoke runs for 31, 43 and 89 requested 26.03% exploration. Setting evalEvery=0 suppressed final evaluation as well, so five fresh 250k runs used a cadence above the episode count. Typecheck, lint and 469 tests passed, including a mid-game split at 1,501 steps resumed to 4,600.
 
 **Result and decision.** Every policy cleared 69/200 versus 68/200 for the rule on the shared open panel. The gain of 0.5 points misses the target. Identical results across seeds make pooling misleading. Keep the baseline and next test observable motion and geometry with the schedule held fixed. No production changes.
+
+## 2026-12-30 — Does observing ghost motion improve independent play?
+
+**Hypothesis and change.** Test the two-point improvement threshold against both A and fixed. Schema 12 learns six additional weights from ordinary rewards for local exits, proximity in narrow space, heading toward and away from the candidate tile, nearby frightened time and pellet pickup after a stall. The player ranks all legal moves. The bench rejects route features and filtered training or play. No ghost simulation, teacher or route search was added.
+
+**Validation and result.** See test_history.md for the paired strict v2 design and bench-out/motion-1798662819 for logs and policies. Reloaded checkpoints reproduced all five final clear counts. The early 50k results did not hold at 250k. The motion arm gained 146 and lost 150 clear outcomes against A across the paired runs. The difference was inconclusive and missed the threshold.
+
+**Surprise and decision.** Across the first 20 boards per member, removing one new weight at a time at the same observed states with identical tie draws changed 4, 58, 55, 66, 0 and 1 decisions respectively out of 32,790 multi-option decisions. These are local sensitivities, not counterfactual full-game outcomes. All members penalized oncoming headings and rewarded receding ones. Keep this model opt-in. Test nonlinear combinations of these observations next. Measure whether a signal changes consequential decisions before adding more inputs.
+
+## 2026-12-31 — Test nonlinear motion scoring against the linear controls
+
+**Hypothesis and setup.** A shared reward-only Q network should improve clear rate by at least two points over A, linear motion and fixed, with fewer captures, at most half a point more timeouts and gains in four of five seeds. The new training script uses the same 15 measurements and legal actions. See test_history.md for hyperparameters, RNG streams and panel. The optimizer, replay and reward units also changed, so this comparison cannot isolate network architecture.
+
+**Observed.** Training finished for all five members. The frozen models cleared 72/1,000 versus linear motion's 341/1,000. Seed 31 provided 70 wins. On the first 20 boards per member the neural policies reversed on 6,011/41,332 decisions and spent 9,304 decisions at least 32 steps past pellet collection. Motion reversed on 1,256/32,923 and stalled on 600. The diagnostic was exploratory and followed the outcome analysis. Full rows and probe are under bench-out/neural-1798663480. Replaying the five stored models in experiments/neural-20261230 reproduced all rows byte for byte. Validation included 492 passing tests, typecheck, lint and build.
+
+**Interpretation and decision.** The result misses every promotion requirement. Reversals and long gaps suggest unstable progress, though the trajectories differ and these counts cannot establish causality. Keep defaults unchanged. Compare checkpoint trajectories across seeds before changing rewards. A single attractive seed would have concealed the regression.

@@ -8,6 +8,8 @@ export interface Observation {
     version: 2;
     ghosts: ReadonlyArray<{ id: number; pos: Vec2; frightenedTicks: number; releaseTicks: number; inBox: boolean }>;
   };
+  /** Six local motion measurements per action, in DIRECTIONS order. */
+  motionActionFeatures?: Float32Array;
   pac: Vec2;
   /**
    * Coarse Pac-Man location. 0 is the whole-maze baseline; 0–8 encode a 3×3

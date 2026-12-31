@@ -83,6 +83,7 @@ export interface EnvParams {
   /** Attach the guard's per-action escape values to observations as features
    *  (ML_INDEPENDENCE_PLAN §1). Observation only; dynamics are unchanged. */
   escapeFeatures?: boolean;
+  motionFeatures?: boolean;
 }
 
 export interface GhostState { id: number; pos: { x: number; y: number }; aiType: GhostAIType; edibleTimer: number; releaseDelay: number; inBox: boolean; lastDir: Direction | null; pendingReverse: boolean; /** Targeting role 0=Blinky,1=Pinky,2=Inky,3=Clyde (A2). Undefined → id%4. */ personality?: number; }
@@ -579,6 +580,9 @@ export class PacmanEnvironment {
         })),
       };
     }
+    if (this.params.motionFeatures) {
+      observation.motionActionFeatures = this.motionInputs(pacPos, activeGhosts);
+    }
     if (this.params.corridorExitFeature) {
       let graph = corridorGraphs.get(this.maze);
       if (!graph) {
@@ -600,6 +604,44 @@ export class PacmanEnvironment {
     return observation;
   }
 
+
+  /** Immediate neighbors and observed headings only. No rollouts or route selection. */
+  private motionInputs(pac: Vec2, ghosts: GhostState[]): Float32Array {
+    const values = new Float32Array(4 * 6);
+    const { width, height, verticalTunnel } = this.world;
+    const wrap = (delta: number, size: number) =>
+      Math.abs(delta) > size / 2 ? delta - Math.sign(delta) * size : delta;
+    for (const [i, dir] of DIRECTIONS.entries()) {
+      if (!this.canMove(pac, dir)) continue;
+      const tile = this.nextPosition(pac, dir);
+      const base = i * 6;
+      let exits = 0;
+      for (const d of DIRECTIONS) if (this.canMove(tile, d)) exits++;
+      // Local degree, then the interaction of narrow space with proximity.
+      values[base] = (exits - 1) / 3;
+      for (const g of ghosts) {
+        const dx = wrap(tile.x - g.pos.x, width);
+        const dy = verticalTunnel ? wrap(tile.y - g.pos.y, height) : tile.y - g.pos.y;
+        const distance = Math.abs(dx) + Math.abs(dy);
+        const near = Math.max(0, 1 - distance / 6);
+        if (g.edibleTimer > 0) {
+          values[base + 4] = Math.max(values[base + 4], near * Math.min(1, g.edibleTimer / 8));
+          continue;
+        }
+        values[base + 1] = Math.max(values[base + 1], near * (1 - values[base]));
+        if (g.lastDir && distance) {
+          const heading = DIR_VEC[g.lastDir];
+          const alignment = (dx * heading.x + dy * heading.y) / distance;
+          // Heading toward and away from this tile have independent weights.
+          values[base + 2] = Math.max(values[base + 2], near * alignment);
+          values[base + 3] = Math.max(values[base + 3], -near * alignment);
+        }
+      }
+      values[base + 5] = Math.min(1, (this.stepCount - this.lastPelletStep) / 16)
+        * Number(this.world.pellets[tile.y][tile.x] || this.world.powerPellets[tile.y][tile.x]);
+    }
+    return values;
+  }
 
   private movementIterations(speed: number): number {
     const whole = Math.floor(speed);

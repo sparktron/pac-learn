@@ -23,6 +23,7 @@
  *   routeGuard=0 means none for both purposes):
  *   routeGuard=<0|1> routePlanner=<planner> playPlanner=<same|planner>
  *   corridorExitFeature=<0|1> experimental tenth linear feature (default: 0)
+ *   motionFeatures=<0|1>   local heading, junctions, timers and progress, all legal moves
  *   escapeFeatures=<0|1>   five per-action escape-route linear features
  *                          (ML_INDEPENDENCE_PLAN §1; default: 0)
  *
@@ -347,7 +348,10 @@ const requestedActionSets = (base: ActionSets): ActionSets => {
   if (!isActionSet(play)) throw new Error('playActions must be same, none, escape, verified, endgame or verified-endgame');
   return { train, play };
 };
-const initialActionSets = requestedActionSets(defaultActionSets);
+const motionFlag = arg('motionFeatures', fileSchema?.motionFeatures ? '1' : '0');
+if (!['0', '1'].includes(motionFlag)) throw new Error('motionFeatures must be 0 or 1');
+const motionFeatures = motionFlag === '1';
+const initialActionSets = requestedActionSets(motionFeatures ? NO_ACTION_FILTER : defaultActionSets);
 if (algorithm !== 'linear' && (initialActionSets.train !== 'none' || initialActionSets.play !== 'none')) {
   throw new Error('action sets other than none require algorithm=linear');
 }
@@ -363,6 +367,11 @@ if (!['0', '1'].includes(escapeFlag) || (escapeFlag === '1' && algorithm !== 'li
   process.exit(1);
 }
 const escapeFeatures = escapeFlag === '1';
+if (fileSchema && motionFeatures !== Boolean(fileSchema.motionFeatures)) throw new Error('Motion schema mismatch');
+if (motionFeatures && (algorithm !== 'linear' || escapeFeatures || corridorExitFeature
+  || initialActionSets.train !== 'none' || initialActionSets.play !== 'none')) {
+  throw new Error('Motion learning requires linear training, all legal moves and no route features');
+}
 if (fileSchema && (numGhosts !== fileSchema.numGhosts || corridorExitFeature !== fileSchema.corridorExitFeature
   || escapeFeatures !== fileSchema.escapeFeatures)) {
   console.error(`[abort] flags contradict policy ${loadPath}: it needs ghosts=${fileSchema.numGhosts} `
@@ -423,6 +432,7 @@ const splitFlag = arg('splitStreams', '0');
 if (splitFlag !== '0' && splitFlag !== '1') throw new Error('splitStreams must be 0 or 1');
 const splitStreams = splitFlag === '1';
 const experimentSettings = {
+  ...(motionFeatures ? { motionFeatures } : {}),
   ...(epsSteps > 0 ? { epsSteps, epsEnd } : {}),
   ...(splitStreams ? { splitStreams } : {}),
 };
@@ -536,6 +546,7 @@ env.setParams({
   reward: preset,
   corridorExitFeature,
   escapeFeatures,
+  ...(motionFeatures ? { motionFeatures } : {}),
 });
 const rng = new SeededRng(resumed?.rng ?? seed);
 if (splitStreams && resumed && !Number.isInteger(resumed.episodeRng)) {
@@ -559,7 +570,7 @@ if (algorithm === 'linear') {
   };
   agent = fileSchema
     ? buildLinearAgent(loadedFile, { hyper, defaultActions: initialActionSets, allowTransfer }).agent
-    : new LinearQLearningAgent(hyper, corridorExitFeature, initialActionSets, escapeFeatures);
+    : new LinearQLearningAgent(hyper, corridorExitFeature, initialActionSets, escapeFeatures, motionFeatures);
 } else {
   agent = new QLearningAgent({
     alpha, gamma, epsilon, epsilonDecay, epsilonMin,
@@ -1022,7 +1033,7 @@ const greedyTieFraction = (samples: Array<{ obs: Observation; legal: number[] }>
     multi += 1;
     let best = -Infinity, nBest = 0;
     for (const a of legal) {
-      const f = extractFeatures(obs, a as Action, agent.corridorExitFeature, agent.escapeFeatures);
+      const f = extractFeatures(obs, a as Action, agent.corridorExitFeature, agent.escapeFeatures, agent.motionFeatures);
       let q = 0;
       for (let i = 0; i < agent.w.length; i += 1) q += agent.w[i] * f[i];
       if (q > best) { best = q; nBest = 1; } else if (q === best) { nBest += 1; }

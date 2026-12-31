@@ -1,0 +1,93 @@
+// vite-node scripts/train-motion-network.ts -- OUTPUT_DIR SEED [FROZEN_CHECKPOINT]
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SeededRng } from '../src/engine/prng';
+import { PacmanEnvironment } from '../src/env/environment';
+import { encodeMoves, MotionNetwork, networkConfig as cfg, type Experience } from '../src/rl/motionNetwork';
+import { sha256 } from './lib/provenance';
+
+const [root, memberArg, checkpoint] = process.argv.slice(2);
+const member = Number(memberArg);
+if (!root || !Number.isSafeInteger(member)) throw new Error('Expected OUTPUT_DIR SEED [FROZEN_CHECKPOINT]');
+const dir = join(root, 'neural-' + member);
+mkdirSync(dir);
+const steps = 250000;
+if (!checkpoint) {
+  const env = new PacmanEnvironment();
+  env.setParams({ rulesVersion: 2, motionFeatures: true, ghostAIType: 'classic',
+    corridorExitFeature: false, escapeFeatures: false });
+  const net = new MotionNetwork(member);
+  const episodes = new SeededRng(member ^ 0x5eed);
+  const explore = new SeededRng(member);
+  const sampling = new SeededRng(member ^ 0xbadc0de);
+  const replay: Experience[] = [];
+  let obs = env.reset(member);
+  let legal = env.getLegalActionIndices();
+  let moves = encodeMoves(obs, legal);
+  let games = 0, wins = 0, random = 0, single = 0, requested = 0, loss = 0, updates = 0;
+  const config = { ...cfg, member, steps, epsilon: [0.30, 0.07], floor: 0.05, params: env.params };
+  writeFileSync(join(dir, 'config.json'), JSON.stringify(config, null, 2));
+  for (let t = 0; t < steps; t++) {
+    const eps = Math.max(config.floor, config.epsilon[0] * (config.epsilon[1] / config.epsilon[0]) ** (t / steps));
+    requested += eps;
+    const noisy = explore.next() < eps;
+    if (noisy) random++;
+    if (moves.length === 1) single++;
+    const i = noisy ? explore.int(moves.length) : net.greedy(moves, explore);
+    const r = env.step(legal[i]);
+    legal = r.done ? [] : env.getLegalActionIndices();
+    const next = encodeMoves(r.obs, legal);
+    replay[t % cfg.replay] = { input: moves[i], reward: r.reward, next };
+    if (t + 1 >= cfg.warmup && (t + 1) % cfg.updateEvery === 0) {
+      const batch = [];
+      for (let b = 0; b < cfg.batch; b++) batch.push(replay[sampling.int(replay.length)]);
+      loss += net.train(batch);
+      updates++;
+    }
+    if ((t + 1) % cfg.targetEvery === 0) net.sync();
+    if (r.done) {
+      games++;
+      if (r.outcome === 'clear') wins++;
+      obs = env.reset(episodes.int(1_000_000));
+      legal = env.getLegalActionIndices();
+      moves = encodeMoves(obs, legal);
+    } else moves = next;
+    if ((t + 1) % 50000 === 0) {
+      const weights = Array.from(net.weights);
+      if (!weights.every(Number.isFinite)) throw new Error('Non-finite weights');
+      writeFileSync(join(dir, 'model-' + (t + 1) + '.json'), JSON.stringify({ config, step: t + 1, weights }));
+      console.log(JSON.stringify({ step: t + 1, games, wins, random, single, requested, updates, mse: loss / updates }));
+    }
+  }
+}
+
+// Evaluate a reloaded checkpoint, with no replay, exploration or updates.
+const raw = readFileSync(checkpoint ?? join(dir, 'model-' + steps + '.json'), 'utf8');
+const { config, weights } = JSON.parse(raw);
+if (config?.format !== cfg.format || config.features !== cfg.features || config.member !== member
+  || !config.params?.motionFeatures || config.params.rulesVersion !== 2
+  || config.params.escapeFeatures || config.params.corridorExitFeature) {
+  throw new Error('Expected a strict motion network checkpoint for the requested member');
+}
+const frozen = MotionNetwork.frozen(weights);
+const hash = sha256(raw);
+const test = new PacmanEnvironment();
+test.setParams(config.params);
+const rows = [];
+for (let seed = 153000000; seed < 153000200; seed++) {
+  const rng = new SeededRng(seed ^ 0xe0a1);
+  let state = test.reset(seed);
+  for (;;) {
+    const actions = test.getLegalActionIndices();
+    const i = frozen.greedy(encodeMoves(state, actions), rng);
+    const result = test.step(actions[i]);
+    if (result.done) {
+      rows.push({ arm: 'neural', member, hash, seed, outcome: result.outcome,
+        steps: result.info.step, left: result.info.pelletsLeft });
+      break;
+    }
+    state = result.obs;
+  }
+}
+writeFileSync(join(dir, 'rows.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+console.log('clears', rows.filter(row => row.outcome === 'clear').length);
