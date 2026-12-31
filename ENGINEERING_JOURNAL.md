@@ -4539,3 +4539,29 @@ comparison. Both arms use the same fixed development games and stop at 50k.
 **Observed.** Training finished for all five members. The frozen models cleared 72/1,000 versus linear motion's 341/1,000. Seed 31 provided 70 wins. On the first 20 boards per member the neural policies reversed on 6,011/41,332 decisions and spent 9,304 decisions at least 32 steps past pellet collection. Motion reversed on 1,256/32,923 and stalled on 600. The diagnostic was exploratory and followed the outcome analysis. Full rows and probe are under bench-out/neural-1798663480. Replaying the five stored models in experiments/neural-20261230 reproduced all rows byte for byte. Validation included 492 passing tests, typecheck, lint and build.
 
 **Interpretation and decision.** The result misses every promotion requirement. Reversals and long gaps suggest unstable progress, though the trajectories differ and these counts cannot establish causality. Keep defaults unchanged. Compare checkpoint trajectories across seeds before changing rewards. A single attractive seed would have concealed the regression.
+
+## 2026-12-31 — Locate the neural policy regression across checkpoints
+
+**Hypothesis and setup.** At 250k at least four seeds would reverse and stall
+at rates two points or more above their 50k rates. Added an optional
+diagnostic output to the frozen evaluator and replayed all 25 checkpoints
+on the original development games. Saved the protocol, checkpoint hashes,
+code patches and game rows in `bench-out/neural-intervals-20261231/`.
+
+**Observed.** [Paired checkpoint results](test_history.md#2026-12-31--neural-motion-checkpoint-replay)
+show that only three seeds met both thresholds. Most of the early clear loss
+came from seed 71, which dropped from 85 to zero by 100k. Seed 31 fell from
+62 clears at 100k to one at 150k, then recovered to 70. Seed 89 spent about
+a quarter of its decisions in a stall at both endpoints. All five final
+outcome files match the archive byte for byte. The first-20-game diagnostic
+totals also match the original probe. Typecheck caught a numeric observation
+field passed to a branded action helper. The evaluator now tracks the previous
+legal action directly. A second full replay with that change matched every
+outcome and diagnostic row. Typecheck, lint and all 492 tests passed.
+
+**Decision and lesson.** The early loss and partial recovery suggest changing
+action rankings during training. These trajectory counts cannot identify which
+updates caused them. Next compare Q margins at identical junctions from the
+50k trajectories before changing rewards. Keep the 250k scoring rule and the
+production defaults. Verify likely failure modes on the same states before
+using aggregate decision rates to explain them.

@@ -2,10 +2,12 @@
 
 ## 2026-12-31 — Diagnose neural policy instability
 
-[Five neural checkpoints](experiments/neural-20261230/README.md) averaged
-7.2% clears versus 34.1% for linear motion. Keep the defaults. Next replay
-the saved 50k intervals on paired development games to locate when reversals
-and gaps in pellet collection increase. Keep final-checkpoint scoring fixed.
+[Checkpoint replays](test_history.md#2026-12-31--neural-motion-checkpoint-replay)
+showed a drop from 23.1% clears at 50k to 10.7% at 100k, alongside more
+reversals and pellet stalls. The 250k result was 7.2% versus 34.1% for
+linear motion. Keep the defaults. Next compare action rankings and Q margins
+at the same junctions from the 50k trajectories, especially for the seeds
+that regressed by 100k. Keep final-checkpoint scoring fixed.
 
 ## 2026-12-30 — Learn interactions between local observations
 

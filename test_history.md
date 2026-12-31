@@ -2538,3 +2538,34 @@ shared development panel.
 |Total|72|887|41|7.2%|
 
 Frozen checkpoints on 153000000–153000199. Paired changes in points with 95% game-cluster bootstrap intervals (20,000 draws conditional on the five members) were −27.30 [−33.80, −21.00] vs A, −26.90 [−32.30, −21.60] vs linear motion, and −26.80 [−33.30, −20.50] vs fixed. Versus motion, 33 gained and 302 lost. Local raw evidence in bench-out/neural-1798663480/{protocol.txt,source.tgz,run.sh,neural-*/rows.jsonl,report,probe.ts,probe.jsonl}, references in bench-out/motion-1798662819/rows.jsonl.
+
+## 2026-12-31 — Neural motion checkpoint replay
+
+Replayed the 25 saved checkpoints at five intervals on the same 200 strict v2
+Classic development boards per seed with greedy legal moves and the original
+tie RNG. Each seed's 50k checkpoint was its baseline. Reversals count changes
+to the opposite action. Stalls count decisions at least 32 steps after the
+last pellet pickup. Both rates use all decisions as the denominator.
+
+| Training steps | Clears | Captures | Timeouts | Decisions | Reversals | Stall decisions | Median pellets left |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 50,000 | 231 | 754 | 15 | 357,006 | 26,350 (7.38%) | 39,022 (10.93%) | 42 |
+| 100,000 | 107 | 871 | 22 | 353,443 | 39,050 (11.05%) | 63,335 (17.92%) | 80.5 |
+| 150,000 | 17 | 949 | 34 | 387,029 | 56,149 (14.51%) | 98,056 (25.34%) | 87 |
+| 200,000 | 82 | 896 | 22 | 381,575 | 48,778 (12.78%) | 77,683 (20.36%) | 71 |
+| 250,000 | 72 | 887 | 41 | 407,482 | 58,317 (14.31%) | 90,449 (22.20%) | 65 |
+
+| Seed | Clears at 50k / 100k / 150k / 200k / 250k | Reversal change, 50k → 250k (pp) | Stall change, 50k → 250k (pp) |
+|---:|:---|---:|---:|
+| 31 | 45 / 62 / 1 / 70 / 70 | +0.53 | +0.40 |
+| 43 | 20 / 1 / 2 / 2 / 1 | +12.88 | +6.09 |
+| 59 | 70 / 42 / 0 / 0 / 0 | +8.19 | +27.74 |
+| 71 | 85 / 0 / 0 / 0 / 0 | +11.39 | +23.04 |
+| 89 | 11 / 2 / 14 / 10 / 1 | +2.16 | +0.44 |
+
+The archived final outcomes matched byte for byte. The final first-20-board
+subset also matched all three diagnostic counts from the original probe.
+Local raw evidence, model hashes, commands and the analysis script are under
+`bench-out/neural-intervals-20261231/`. The development games were already
+used for comparisons. These are observed trajectories, so rates can change as
+policies visit different states and play games of different lengths.
