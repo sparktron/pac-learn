@@ -37,6 +37,11 @@ cleared 4,985 of 5,000 games on an untouched panel. That is 99.7%, short of
 the 99.9% target. The old escape-only recipe cleared 4,917. Browser decision
 time was p95 0.7 ms and p99 1.8 ms. The slowest single decision took 16.7 ms.
 
+On 2026-12-30 the two tiles in the Classic ghost-house doorway were closed, as
+in the arcade maze. Earlier scores, including those above, are from the old
+board. On the new one the bundled weights cleared 4,982 of 5,000 games, with no
+timeouts. Training from scratch now gives slightly different weights.
+
 [`linear-route-seed7.json`](policies/linear-route-seed7.json) is the earlier
 escape-only baseline. It still loads with its original planner. Older
 unguarded policies keep their original action set. Changes to the maze or

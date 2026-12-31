@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'vitest';
+import { PacmanEnvironment } from '../env/environment';
+import { chooseGhostMove } from '../ghosts/ghostAi';
 import { generateMaze, MAZES, STATIC_MAZES, validateMaze } from './mazes';
 
 describe('maze generation', () => {
@@ -57,6 +59,17 @@ describe('maze generation', () => {
     const ids = MAZES.map((m) => m.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids).toContain('pacman-classic');
+  });
+
+  // Open floor here let a scattering ghost circle at the door until time ran out.
+  test('a ghost outside the Classic house cannot step back into its doorway', () => {
+    const env = new PacmanEnvironment();
+    env.reset(1);
+    for (const x of [13, 14]) {
+      expect(env.world.pellets[12][x]).toBe(false);
+      const ghost = { ...env.ghosts[1], pos: { x, y: 11 }, inBox: false, releaseDelay: 0, lastDir: null };
+      expect(chooseGhostMove(env.world, ghost, { x, y: 23 })).not.toBe('down');
+    }
   });
 
   // N9 regression: any maze whose grid contains ghost-house floor tiles ('2')

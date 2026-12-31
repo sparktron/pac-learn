@@ -2637,6 +2637,10 @@ node node_modules/vite-node/dist/cli.mjs scripts/filter-loss-trace.ts -- \
 
 ## 2026-12-30 — Default recipe retrained on the closed maze (185000000–185004999)
 
+*Later the same day the closed maze became the classic maze. `closed.ts` patches the old
+board, so the commands below need commit `1ec371c`. On the new board the ordinary scripts
+give the same policies and games without it.*
+
 Clears / captures / timeouts per training seed, 5,000 games each, verified-endgame. The panel
 is now opened.
 

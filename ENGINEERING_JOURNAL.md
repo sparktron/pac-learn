@@ -5277,3 +5277,38 @@ and filter are unchanged. The 185000000-185004999 panel is now opened.
 
 **Lesson.** Removing a whole class of failure need not raise the score. The trapped ghost
 cost a few timeouts but probably also prevented some captures.
+
+## 2026-12-30 — Closing the ghost-door pocket in the classic maze
+
+**Context and hypothesis.** The user chose to match the arcade board at the ghost-house
+door, after the two entries above showed no gain in clears. Hypothesis: the edited maze file
+behaves exactly like the maze tested in memory, so those results describe the shipped board.
+
+**Change.** In `src/mazes/mazes.ts`, tiles (13,12) and (14,12) of `pacman-classic` went from
+open floor to ghost-house floor. Ghosts can leave through them but not return, and they hold
+no pellets, so a game has two fewer. The maze ID and the bundled policy are unchanged.
+
+**Validation.** Retrained seeds 31, 43, 59, 71 and 89 with the ordinary bench and played 60
+games each from the 185000000 panel (`bench-out/closed-185/shipped/`). A new test in
+`src/mazes/mazes.test.ts` fails on the old board and passes on the new one. Typecheck, lint
+and all 436 tests pass. A production build opened as a local page (the dev server would not
+start, as it picked up Node 12) draws the doorway without pellets and plays without errors.
+
+**Result.** Weights and environment fingerprint are identical to the in-memory runs for all
+five seeds, and 300 of 300 games match in outcome, steps and pellets left. The bundled
+policy's result on this board is therefore the one already measured: 4,982 of 5,000 clears,
+18 captures, no timeouts.
+
+**Failures and surprises.** One test failed: `src/rl/frozenPlayer.test.ts` compares 12 games
+with an archive played on the old board. It now reopens the door for that test, which keeps
+the original archive as evidence instead of recording new numbers.
+
+**Limitations.** Scores from before this change are from the old board. Bench manifests show
+which board a run used, but a policy file does not, and old policies load without a warning.
+They played as well on the new board as on the old one. The real arcade maze also has no
+pellets in the corridors around the ghost house; this maze still does.
+
+**Decision.** The closed maze is the classic maze from now on.
+
+**Lesson.** When a board changes, keep archived games on the board they were played on.
+Re-recording them would make the test pass but discard what it proved.
