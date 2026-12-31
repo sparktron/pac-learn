@@ -81,8 +81,14 @@ export function TopBar({
         <button className="btn btn-ghost" onClick={onReset}>
           Reset
         </button>
-        <button className="btn btn-outline" onClick={onToggleTraining}>
-          {isTraining ? 'Pause' : 'Resume'} <span className="kbd">␣</span>
+        {/* "Start", not "Resume": training restarts on a new game with the
+            learned weights kept (a warm start). */}
+        <button
+          className="btn btn-outline"
+          onClick={onToggleTraining}
+          title={isTraining ? 'Stop training and keep what was learned' : 'Train from what was learned so far, on a new game'}
+        >
+          {isTraining ? 'Pause' : 'Start'} <span className="kbd">␣</span>
         </button>
         <button className="btn btn-primary" onClick={onToggleTraining}>
           {isTraining ? '⏸ Pause' : '▶ Training'}

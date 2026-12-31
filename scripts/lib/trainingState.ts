@@ -14,7 +14,7 @@ import type { RunManifest } from '../../src/bench/manifest';
 import type { EnvironmentState } from '../../src/env/environment';
 import type { LinearTrainingState, SerializedLinearPolicy } from '../../src/rl/linearQlearning';
 import type { SerializedPolicy, TabularTrainingState } from '../../src/rl/qlearning';
-import type { TrainingStats } from '../../src/rl/trainingController';
+import type { Decision, TrainingStats } from '../../src/rl/trainingController';
 
 export const TRAINING_STATE_SCHEMA = 'pac-learn/training-state@2';
 export const TRAINING_STATE_FILE = 'training-state.bin';
@@ -35,6 +35,9 @@ export interface TrainingState {
   /** Metadata to resolve a warm start's recipe without its original file. */
   source: { sha256: string; policy: SerializedLinearPolicy | SerializedPolicy } | null;
   env: EnvironmentState;
+  /** What the last step computed for the next one; null at an episode start.
+   *  Missing from older files: the resume then computes it from the board. */
+  decision?: Decision | null;
   rng: number;
   episodeRng?: number;
   exploration?: { requested: number; random: number; randomChoice: number; singleCandidate: number } | null;

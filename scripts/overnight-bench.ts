@@ -24,8 +24,9 @@
  *   routeGuard=<0|1> routePlanner=<planner> playPlanner=<same|planner>
  *   corridorExitFeature=<0|1> experimental tenth linear feature (default: 0)
  *   motionFeatures=<0|1>   local heading, junctions, timers and progress, all legal moves
- *   escapeFeatures=<0|1>   five per-action escape-route linear features
- *                          (ML_INDEPENDENCE_PLAN §1; default: 0)
+ *   escapeFeatures=<0|1|depth> five per-action escape-route linear features
+ *                          (ML_INDEPENDENCE_PLAN §1; default: 0); depth = only
+ *                          the first of them (escape depth)
  *
  * Q-learning options:
  *   alpha=<f>              learning rate (default: 0.1 tabular, 0.02 linear)
@@ -139,7 +140,8 @@ import {
   extractFeatures,
   type SerializedLinearPolicy,
 } from '../src/rl/linearQlearning';
-import { effectiveActions, policyActions, requestedActions, TrainingController, trainingTdClip } from '../src/rl/trainingController';
+import type { EscapeFeatures } from '../src/env/escapeRoutes';
+import { type Decision, effectiveActions, policyActions, requestedActions, TrainingController, trainingTdClip } from '../src/rl/trainingController';
 import { describeActionSets, fromLegacy, isActionSet, NO_ACTION_FILTER, toLegacy, type ActionSets } from '../src/rl/actionSets';
 import { percentile } from '../src/rl/benchMetrics';
 import { REWARD_PRESETS, type RewardConfig } from '../src/rl/rewardPresets';
@@ -361,12 +363,13 @@ if (!['0', '1'].includes(corridorFlag) || (corridorFlag === '1' && algorithm !==
   process.exit(1);
 }
 const corridorExitFeature = corridorFlag === '1';
-const escapeFlag = arg('escapeFeatures', fileSchema?.escapeFeatures ? '1' : '0');
-if (!['0', '1'].includes(escapeFlag) || (escapeFlag === '1' && algorithm !== 'linear')) {
-  console.error('[abort] escapeFeatures must be 0 or 1 and requires algorithm=linear when enabled');
+const escapeFlagOf = (features: EscapeFeatures): string => (features === 'depth' ? 'depth' : features ? '1' : '0');
+const escapeFlag = arg('escapeFeatures', escapeFlagOf(fileSchema?.escapeFeatures ?? false));
+if (!['0', '1', 'depth'].includes(escapeFlag) || (escapeFlag !== '0' && algorithm !== 'linear')) {
+  console.error('[abort] escapeFeatures must be 0, 1 or depth and requires algorithm=linear when enabled');
   process.exit(1);
 }
-const escapeFeatures = escapeFlag === '1';
+const escapeFeatures: EscapeFeatures = escapeFlag === 'depth' ? 'depth' : escapeFlag === '1';
 if (fileSchema && motionFeatures !== Boolean(fileSchema.motionFeatures)) throw new Error('Motion schema mismatch');
 if (motionFeatures && (algorithm !== 'linear' || escapeFeatures || corridorExitFeature
   || initialActionSets.train !== 'none' || initialActionSets.play !== 'none')) {
@@ -375,7 +378,7 @@ if (motionFeatures && (algorithm !== 'linear' || escapeFeatures || corridorExitF
 if (fileSchema && (numGhosts !== fileSchema.numGhosts || corridorExitFeature !== fileSchema.corridorExitFeature
   || escapeFeatures !== fileSchema.escapeFeatures)) {
   console.error(`[abort] flags contradict policy ${loadPath}: it needs ghosts=${fileSchema.numGhosts} `
-    + `corridorExitFeature=${Number(fileSchema.corridorExitFeature)} escapeFeatures=${Number(fileSchema.escapeFeatures)}`);
+    + `corridorExitFeature=${Number(fileSchema.corridorExitFeature)} escapeFeatures=${escapeFlagOf(fileSchema.escapeFeatures)}`);
   process.exit(1);
 }
 const hyperDefaults = algorithm === 'linear' ? LINEAR_HYPER_DEFAULTS : TABULAR_HYPER_DEFAULTS;
@@ -781,10 +784,10 @@ const saveTrainingState = (): void => {
     agent: agent.saveTrainingState(),
     source,
     env: env.saveState(),
+    decision: nextDecision,
     rng: rng.position,
     ...(splitStreams ? { episodeRng: episodeRng.position } : {}),
     exploration,
-
     counters: { totalSteps, episodes, totalWins, lastEvalStep, elapsedMs: Date.now() - startedAt, episodeElapsedMs: Date.now() - episodeStartedAt },
     stats: trainer.stats,
     panelWinRates,
@@ -865,6 +868,8 @@ console.log(`[init] α=${alpha} γ=${gamma} nStep=${nStep} ε=${epsilon} decay=$
 if (algorithm === 'tabular' && epsilonMinDecay < 1) {
   console.log(`[init] epsilonMinDecay=${epsilonMinDecay} epsilonMinFloor=${epsilonMinFloor} (second-stage floor decay, engages once ε reaches epsMin)`);
 }
+if (epsSteps > 0) console.log(`[init] ε schedule: ${epsilon} → ${epsEnd} at step ${epsSteps}, floor ${epsilonMin}`);
+if (splitStreams) console.log('[init] episode seeds use their own random stream');
 console.log(`[init] outDir=${outDir}`);
 console.log(`[init] reportEvery=${reportEvery}s evalEvery=${evalEvery}ep snapshotEvery=${snapshotEvery}s`);
 if (endgameCurriculum > 0) {
@@ -933,9 +938,15 @@ if (diagnosticLog) {
   console.log(`[diagnostic] writing one-episode step log to ${diagnosticLogPath}`);
 }
 
+// The last step already computed what the next one starts from. Nothing else in
+// this file moves `env` or changes its settings (evaluations use their own
+// board), so only a new episode clears it. A resume restores it: computing it
+// again would count the same route decision twice in env.routeStats.
+let nextDecision: Decision | null = resumed?.decision ?? null;
+
 const stepOnce = (): boolean => {
-  const obs = env.observe();
-  const legal = policyActions(env, agent);
+  const obs = nextDecision?.obs ?? env.observe();
+  const legal = nextDecision?.legal ?? policyActions(env, agent);
   const randomDraws: number[] = [];
   if (epsSteps > 0) agent.hyper.epsilon = Math.max(epsilonMin, epsilon * (epsEnd / epsilon) ** (totalSteps / epsSteps));
   const epsForDecision = effectiveEpsilon(obs);
@@ -963,6 +974,7 @@ const stepOnce = (): boolean => {
   const res = env.step(action);
   const nextLegal = res.done ? [] : policyActions(env, agent);
   agent.update(obs, action, res.reward, res.obs, res.done, nextLegal, tdClip);
+  nextDecision = res.done ? null : { obs: res.obs, legal: nextLegal };
   totalSteps += 1;
   stepsSinceReport += 1;
   if (diagnosticLog) {
@@ -1074,11 +1086,10 @@ const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
   for (let i = 0; i < evalEpisodes; i += 1) {
     const gameSeed = seedBase + i;
     const evalRng = new SeededRng(gameSeed ^ 0xE0A1);
-    evalEnv.reset(gameSeed);
+    let obs = evalEnv.reset(gameSeed);
     const path = replay ? [] as Action[] : undefined;
     let done = false;
     while (!done) {
-      const obs = evalEnv.observe();
       observationCount++;
       bucketCount[obs.pelletsRemainingBucket]++;
       if (obs.nearestPelletDir === 4) {
@@ -1091,6 +1102,7 @@ const runEvalPanel = (evalEnv: PacmanEnvironment, seedBase: number): void => {
       const replayLegal = path ? evalEnv.getLegalActionIndices() : undefined;
       path?.push(a);
       const r = evalEnv.step(a);
+      obs = r.obs;
       done = r.done;
       if (done) {
         scores.push(r.info.score);

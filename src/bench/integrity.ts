@@ -87,7 +87,7 @@ export type RunSummary = {
   totalSteps?: unknown;
   config?: { algorithm?: unknown; seed?: unknown; routePlanner?: unknown; trainingStepLimit?: unknown; [k: string]: unknown };
 };
-export type ExpectedRun = { trainingSteps: number; seed: number; algorithm?: string; routePlanner?: string };
+export type ExpectedRun = { trainingSteps: number; seed: number; algorithm?: string; routePlanner?: string | null };
 
 /**
  * A training run is reusable only if it finished normally with the requested

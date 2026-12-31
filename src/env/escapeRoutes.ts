@@ -12,6 +12,12 @@ const SCATTER = SCATTER_HORIZON;
 
 /** Values per action in `EscapeRoutes.actionFeatures` (ML_INDEPENDENCE_PLAN §1). */
 export const ESCAPE_FEATURES_PER_ACTION = 5;
+/** Which escape inputs a linear policy reads: none, all five, or only the
+ *  first (escape depth), which needs no breadth or pellet search. */
+export type EscapeFeatures = boolean | 'depth';
+/** Escape values per action in an observation. */
+export const escapeFeatureWidth = (features: EscapeFeatures): number =>
+  features === 'depth' ? 1 : features ? ESCAPE_FEATURES_PER_ACTION : 0;
 /** Tiles at the horizon that count as a full escape breadth. */
 const FRONTIER_CAP = 8;
 /** Ghost-aware pellet distances at or beyond this map to 1. */
@@ -109,6 +115,12 @@ export class EscapeRoutes {
       return best;
     };
     return this.neighbors[start].map(tile => tile < 0 ? 0 : visit(start, tile, 1));
+  }
+
+  /** Only value 0 of `actionFeatures`, one per action. */
+  depthFeatures(world: WorldState, pac: Vec2, ghosts: GhostState[], pelletsLeft: number, scatter: boolean): number[] {
+    const horizon = scatter ? SCATTER : CHASE;
+    return this.depths(world, pac, ghosts, pelletsLeft, scatter).map(depth => depth / horizon);
   }
 
   /**

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import shipped from '../../policies/linear-endgame-seed31.json';
 import routePolicy from '../../policies/linear-route-seed7.json';
 import { PacmanEnvironment } from '../env/environment';
+import type { EscapeFeatures } from '../env/escapeRoutes';
 import { MAZES, mazeFingerprint } from '../mazes/mazes';
 import { LINEAR_HYPER_DEFAULTS } from './hyperDefaults';
 import { LinearQLearningAgent } from './linearQlearning';
@@ -11,7 +12,7 @@ import { buildLinearAgent, preparePolicyEnv, readLinearPolicySchema, requirePoli
 const otherMaze = MAZES.find((maze) => maze.id !== 'pacman-classic')!.id;
 
 /** A policy file as it looks after JSON, with distinct nonzero weights. */
-function policyFile(corridor: boolean, escape: boolean, mazeId = 'pacman-classic', numGhosts = 2, motion = false) {
+function policyFile(corridor: boolean, escape: EscapeFeatures, mazeId = 'pacman-classic', numGhosts = 2, motion = false) {
   const agent = new LinearQLearningAgent(LINEAR_HYPER_DEFAULTS, corridor, { train: 'none', play: motion ? 'none' : 'escape' }, escape, motion);
   const data = JSON.parse(JSON.stringify(agent.serialize(mazeId, numGhosts)));
   data.weights = [data.weights[0].map((_: number, i: number) => (i + 1) / 8)];
@@ -19,11 +20,12 @@ function policyFile(corridor: boolean, escape: boolean, mazeId = 'pacman-classic
 }
 
 describe('readLinearPolicySchema', () => {
-  test.each([
+  test.each<[number, boolean, EscapeFeatures, number]>([
     [6, false, false, 9],
     [7, true, false, 10],
     [8, false, true, 14],
     [9, true, true, 15],
+    [10, false, 'depth', 10],
   ])('schema %i round-trips through a built agent', (version, corridorExitFeature, escapeFeatures, featureCount) => {
     const data = policyFile(corridorExitFeature, escapeFeatures, otherMaze, 3);
     const { agent, schema, envParams } = buildLinearAgent(data);
@@ -73,8 +75,8 @@ describe('readLinearPolicySchema', () => {
     expect(() => buildLinearAgent({ ...policyFile(false, false, 'pacman-classic', 2, true), ...change })).toThrow(reason);
   });
 
-  test.each([
-    [false, false], [true, false], [false, true], [true, true],
+  test.each<[boolean, EscapeFeatures]>([
+    [false, false], [true, false], [false, true], [true, true], [false, 'depth'],
   ])('legacy features corridor=%s escape=%s reject motion and retain inferred corridor flags', (corridor, escape) => {
     const data = policyFile(corridor, escape);
     expect(readLinearPolicySchema({ ...data, corridorExitFeature: undefined, motionFeatures: undefined })).toMatchObject({
@@ -111,8 +113,9 @@ describe('readLinearPolicySchema', () => {
     ['a tabular file', { algorithm: 'qlearning' }, /algorithm/],
     ['no version', { version: undefined }, /version is missing/],
     ['an old version', { version: 5 }, /version 5 is not supported/],
-    ['a future version', { version: 10 }, /version 10 is not supported/],
+    ['a future version', { version: 11 }, /version 11 is not supported/],
     ['an escape flag against its version', { escapeFeatures: false }, /contradicts/],
+    ['depth-only weights under the five-feature version', { escapeFeatures: 'depth' }, /contradicts/],
     ['a non-boolean escape flag', { escapeFeatures: 1 }, /not a boolean/],
     ['a non-boolean corridor flag', { corridorExitFeature: 1 }, /corridorExitFeature is not a boolean/],
     ['a non-boolean motion flag', { motionFeatures: 1 }, /motionFeatures is not a boolean/],

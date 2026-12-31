@@ -1,7 +1,7 @@
 /** Node-side fields for run manifests (see src/bench/manifest.ts). */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { EnvParams } from '../../src/env/environment';
 import { MAZES } from '../../src/mazes/mazes';
@@ -18,9 +18,9 @@ let cached: RunManifest['code'] | undefined;
  * HEAD plus, when the tree is dirty, one hash over the uncommitted diff and the
  * untracked files (contents up to 8 MiB each; larger ones by path and size).
  * Ignored files such as bench-out/ are left out.
+ * Call at startup so the manifest describes the code the process loaded,
+ * not whatever the checkout holds when the run finishes.
  */
-/** Call at startup so the manifest describes the code the process loaded,
- * not whatever the checkout holds when the run finishes. */
 export const codeProvenance = (): RunManifest['code'] => {
   if (cached) return cached;
   try {
@@ -32,9 +32,13 @@ export const codeProvenance = (): RunManifest['code'] => {
     if (dirty) {
       const h = createHash('sha256').update(diff);
       for (const path of untracked) {
-        const size = statSync(path).size;
+        // A link (a worktree's shared node_modules, say) counts by its target
+        // path: reading through it would fail on a directory.
+        const stat = lstatSync(path);
+        const size = stat.size;
         h.update(`\0${path}\0${size}\0`);
-        if (size <= UNTRACKED_HASH_LIMIT) h.update(readFileSync(path));
+        if (stat.isSymbolicLink()) h.update(readlinkSync(path));
+        else if (stat.isFile() && size <= UNTRACKED_HASH_LIMIT) h.update(readFileSync(path));
       }
       diffSha256 = h.digest('hex');
     }

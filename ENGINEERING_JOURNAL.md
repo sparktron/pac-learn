@@ -4565,3 +4565,978 @@ updates caused them. Next compare Q margins at identical junctions from the
 50k trajectories before changing rewards. Keep the 250k scoring rule and the
 production defaults. Verify likely failure modes on the same states before
 using aggregate decision rates to explain them.
+
+## 2026-12-22 — Policy files choose their own agent and environment (phase 2A, part 2)
+
+**Context and hypothesis.** Every caller built a linear agent from its own
+guess of the feature flags and then asked `load()` whether the weights fit. The
+GUI always guessed the nine default features, so it could not load the archived
+schema-8 policies. It also ignored the file's maze, and the environment falls
+back to the first maze when an id is unknown. Hypothesis: reading and checking
+the file's metadata first fixes this without changing any run that already
+worked.
+
+**Change.**
+
+- `src/rl/policySchema.ts` validates a file (schema 6–9, features, maze, ghost
+  count, action sets, weight count) and gives a reason for each refusal.
+  `buildLinearAgent` then builds the matching agent.
+- GUI: loading a linear policy replaces the agent and sets the maze, ghost
+  count and features from the file. A refused file changes nothing. Switching
+  algorithm returns to the default features. Exploration settings are kept, and
+  Reset Q restores the preset action sets, both as before.
+- `overnight-bench.ts`: with `loadPolicy`, the maze, ghosts and features default
+  to the file's. A flag that contradicts the ghosts or features aborts. An
+  explicit different `maze=` warns and continues, as a deliberate transfer. An
+  unknown `maze=` now aborts for every run.
+- The diagnostic scripts use the same loader and refuse a policy trained on a
+  maze or ghost count they do not run. `loadAgent`, used by the lookahead tools
+  and the capture collector, accepts only default-feature classic policies with
+  two ghosts.
+
+**Validation.**
+
+- Bench against an export of `e7f8755`, 20k steps, 50 eval games. Weights and
+  non-timing summary fields were identical in all four pairs. Hashes are the
+  first 8 hex digits of SHA-256 over the compact JSON weights, so they are not
+  comparable with the hashes in the previous entry.
+
+| Run | Weights, old = new |
+|---|---|
+| defaults | bd5970b1 |
+| `routeGuard=0` | 60ad741f |
+| warm start, `linear-endgame-seed31.json` | 068b3333 |
+| warm start, schema 8 (old code needs `escapeFeatures=1`) | 7d1949ad |
+
+- The old bench refused the schema-8 file without the flag. The new one refuses
+  an unknown maze, `escapeFeatures=0` on that file, and `ghosts=3` on a
+  two-ghost file.
+- The capture collector wrote byte-identical output (2 games, 4 rows).
+- Browser: `bench-out/indep/gate1/f1-31` loaded with the Q-value view open,
+  saved back with identical weights, trained further as schema 8, and won 46 of
+  50 unfiltered evaluation games. A copy relabelled `corridors` with one ghost
+  moved the board there. A copy with an unknown maze was refused.
+- Learning smoke passed (200/200). Typecheck, lint, tests and build pass.
+
+**Failures and surprises.**
+
+- The shipped-policy GUI test held the watch callback from before the load.
+  Loading now restarts the watch loop, so the test takes the latest callback.
+- With the machine at load 50–60 from other jobs, full test runs timed out in a
+  different UI test each time. Those files passed when rerun with two workers.
+
+**Limitations.** The migrated diagnostic scripts other than the collector were
+typechecked but not rerun against their old output. Tabular files still take
+only their ghost count from the file, not their maze.
+
+**Decision.** Use `policySchema.ts` for every linear policy file. No training
+default changed.
+
+**Remaining 2A work.** GUI-controller versus bench parity test; warm starts
+versus reproducible resumes; next-observation reuse with its own benchmark.
+
+**Lesson.** A file that records how it was made should configure its reader.
+When each reader guesses, a wrong guess is either an unexplained refusal or a
+run on the wrong environment.
+
+## 2026-12-22 — The GUI and the bench train identically (phase 2A, part 3)
+
+**Context and hypothesis.** `overnight-bench.ts` has its own copy of the
+training step, the evaluation loop and the setup. The GUI uses
+`TrainingController`. Nothing checked that the two agree, so a change to one
+could make bench evidence wrong for the GUI. Hypothesis: from the same seed they
+give the same moves, weights and evaluation results. Any difference would refute
+it.
+
+**Change.** `src/benchParity.test.tsx` renders the real app, clicks Start, Save
+policy and Evaluate, and runs the real bench as a separate process. Both train
+for 3,000 steps, which includes one target-network sync, then play 50
+evaluation games. It compares:
+
+- every logged move: positions before it, action, reward to two decimals, done
+- each finished episode's score and length
+- the saved policy: exact weights or Q-table, visit counts, exploration rate and
+  action sets
+- evaluation average score, average length, wins and captures
+
+The bench logs moves only when an episode ends. The unfinished last episode is
+therefore checked through the policy alone.
+
+**Result.** No difference in any of the four setups:
+
+| Setup | Seed |
+|---|---|
+| Defaults: guarded linear | 7 |
+| Tabular | 31 |
+| Warm start, escape features, unfiltered training, filtered play | 43 |
+| Warm start, `corridors` maze, one ghost | 43 |
+
+**Can the test fail?** Eight faults were planted one at a time in scratch copies.
+Each was caught by at least one setup: bench TD clip off, evaluation tie seed
+changed, unfiltered next actions, one extra random draw per episode, GUI start
+without reseeding, GUI start without a new board, GUI alpha 0.021, and GUI
+evaluation with the training action set.
+
+**Failures and surprises.**
+
+- The first version recorded every environment step and ran out of memory. The
+  route planner steps simulated copies of the board through the same class. The
+  recorder now wraps only the app's own board.
+- No single setup catches everything. The missing reseed passes at the default
+  seed, and wrong play filters show only when the training and play sets differ.
+- Reading the code found one difference that affects nothing: the bench stored
+  each episode's exploration rate before decay and the GUI after. The bench never
+  reads that list. It now uses the GUI's order.
+
+**Validation.** All 412 tests, typecheck, lint, build and learning smoke pass.
+The parity file takes about 13 s alone and runs in CI with `npm test`.
+
+**Limitations.** Three thousand steps cannot rule out a difference that appears
+only later. Endgame curriculum and other bench-only options have no GUI
+equivalent and are not compared. GUI settings edited during training are not
+covered.
+
+**Decision.** Keep the two loops separate, with this test guarding them. Bench
+results for these setups can be used as evidence for the GUI. No training
+default changed.
+
+**Remaining 2A work.** Warm starts versus reproducible resumes; next-observation
+reuse with its own benchmark.
+
+**Lesson.** When two copies of a loop must agree, run both real programs and
+compare them, then plant faults to show that the comparison can fail.
+
+## 2026-12-22 — Resuming a run exactly, separately from warm starts
+
+**Context.** Continuing training from a policy file loses the decayed exploration
+rate, target weights and sync counter, unfinished n-step returns, random streams,
+the game in progress and all counters. Scripts and the GUI still called this
+"resume". The review asked for the two to be told apart.
+
+**Hypothesis.** If all of that state is saved, a stopped and continued run ends
+exactly where an uninterrupted run does. Any difference in the final weights,
+target, random streams, game, episodes or evaluations would disprove it.
+
+**Change.**
+
+- The bench writes `training-state.bin` at each snapshot and at the end.
+  `resume=<outDir>` continues from it in the same directory. Limits may change;
+  a changed training flag or default stops the resume with an error.
+- Log rows written after the last snapshot are trimmed, because the resumed run
+  repeats them. The manifest records each resume.
+- `loadPolicy=` is unchanged and is now called a warm start. The GUI button that
+  said "Resume" says "Start", since it begins a new game. The GUI has no exact
+  resume.
+
+**Validation.** `src/benchResume.test.ts` runs the real bench and compares each
+continued run with an uninterrupted one.
+
+| Setup | Stops (steps) | Total | Result |
+|---|---|---|---|
+| Defaults: guarded linear | 1,501 and 3,207 | 4,600 | identical |
+| Tabular, 3-step returns, curriculum, decaying floor | 1,501 and 3,207 | 4,600 | identical |
+| Warm-started 14-feature linear, 4-step returns, original file deleted | 1,501 | 3,200 | identical |
+| Tabular, SIGKILL after a snapshot | wherever killed | 2,000 more | identical |
+
+In the first three, a warm start from the same stop gave different agent state. A
+separate manual check, default setup stopped by SIGTERM at 255,000 steps and
+continued for 3,000, gave the same policy file as an uninterrupted run. Runs of
+40,000 steps with the code before and after this change gave the same policy,
+episodes and evaluations for linear and tabular.
+
+**Can the test fail?** Twelve faults were planted one at a time in scratch copies,
+such as a lost target network, sync counter, n-step buffer or random stream.
+Each was caught; an unmodified copy passed.
+
+**Failures and surprises.**
+
+- No single setup caught every fault. Lost n-step returns show only with
+  `nStep` above 1, for example.
+- Stopping runs a final evaluation, so a continued run has one extra row in
+  `evals.csv` per stop. It does not affect training.
+
+**Limitations.** Runs stopped before this change have no saved state and can only
+be warm-started. A run with `snapshotEvery=0` that crashes cannot be resumed. Runs
+that write diagnostic logs save no state. If the code changed between stop and
+resume the bench warns but continues, so exactness is then not guaranteed.
+
+**Decision.** Use `resume=` to extend or recover a run and `loadPolicy=` to begin
+a new one from old weights. No training default changed.
+
+**Remaining 2A work.** Next-observation reuse with its own benchmark.
+
+**Lesson.** A policy file is not a checkpoint. Prove a resume by comparing it with
+a run that never stopped, not by checking that it loads.
+
+## 2026-12-23 — Reusing the next observation in training (phase 2A, last part)
+
+**Context.** Each step computes the observation and allowed moves of the state it
+reaches, for the learning update. Both training loops then computed them again to
+choose the next action. Evaluation also repeated the observation. The review
+asked for the cost to be measured before adding workers.
+
+**Hypothesis.** The repeat is a sizeable share of training time, and reusing the
+first result changes nothing else. Any difference in the policy, episodes or
+evaluations would disprove the second part.
+
+**Baseline profile.** In one 150,000-step run each, the repeated observation took
+26% of step time for linear and 19% for tabular. Computing the allowed moves
+twice took another 24% and 8% in total, about half of which is the repeat.
+
+**Change.** `trainingController.ts` and `overnight-bench.ts` pass the last step's
+observation and allowed moves to the next step.
+
+- The GUI trainer keeps them only within one frame's batch. It drops them at an
+  episode end, after a render callback and between frames, so manual play, resets,
+  settings changes and loaded policies always get a fresh look.
+- The bench keeps them until the episode ends. Nothing else in it moves the
+  training board, and evaluations use their own.
+- `training-state.bin` now holds the carried decision, so `resume=` stays exact.
+  Files saved earlier still work; the resume computes it from the board.
+- Both evaluators use the observation returned by the step.
+- `planner-eval.ts` is unchanged. Its recorded decision latency includes the
+  observation, so reuse would break comparison with saved runs.
+
+**Result.** CPU time per process less 0.99 s startup, five alternating rounds,
+median of the paired changes against the old code:
+
+| Run | Old CPU | Observation only | Observation and moves |
+|---|---|---|---|
+| Linear, 100,000 steps | 5.98 s | -21% | -32% (-30 to -33) |
+| Tabular, 150,000 steps | 5.07 s | -15% | -18% (-16 to -22) |
+| Linear evaluation, 12 games | 6.74 s | -2% | -3% (-5 to +3) |
+
+An earlier six-round comparison by elapsed time, 250,000 and 300,000 steps, gave
+-39% for linear and -23% for tabular, but its rounds varied more.
+
+**Validation.**
+
+- Old and new code gave the same policy, episodes and evaluations in every run
+  above, and in five 30,000-step setups: defaults, no filter, endgame filter,
+  4-step returns, and tabular with curriculum and 3-step returns.
+- New tests compare each decision with a fresh look at the board across batches,
+  a manual move, a reset, a settings change, a render callback and frames.
+- Five faults planted one at a time in scratch copies, such as keeping the
+  decision between frames or after a callback, were all caught.
+
+**Failures and surprises.**
+
+- Evaluation gains nothing measurable. Its time goes to the route search, not
+  the observation.
+- Other jobs loaded the machine (load average about 30 on 20 cores), and elapsed
+  times for the same run varied by up to 1.8 times. CPU time was much steadier.
+- The first version of the frame test failed because Node has no
+  `requestAnimationFrame`, so it "caught" every fault. Those results were
+  discarded and the faults rerun after the test passed on correct code.
+- The first version broke exact resume in one detail: each stop repeated a
+  decision, so the saved count of route decisions ended 1 too high per stop.
+  Weights and games were unaffected. `src/benchResume.test.ts` caught it.
+- A sixth setup used a flag the bench ignored and simply repeated the defaults.
+  It is not counted.
+
+**Limitations.** Percentages come from one loaded machine. The GUI trainer has the
+same change but its speed was not measured.
+
+**Decision.** Keep the reuse of both. No training default changed. Phase 2A is
+complete; the arm comparisons are next. Faster evaluation would need a cheaper
+route search.
+
+**Lesson.** On a shared machine, compare CPU time in alternating pairs. Check that
+a new test passes on correct code before trusting the faults it catches.
+
+## 2026-12-24 — Which escape inputs and training filter work best (phase 2B)
+
+**Context.** Gate 1 showed that five escape inputs let a policy clear 85-95% of
+boards with no filter. It did not say which part mattered, whether several such
+policies would do better together, or how clipping and a training filter interact
+with the inputs.
+
+**Hypotheses.** (1) A majority vote of the five archived policies beats the best
+one chosen on other games. (2) Escape depth alone keeps most of the benefit.
+(3) Clipping the learning error at 100, and training behind the endgame filter,
+each improve unfiltered play.
+
+**Setup.** Six arms, linear, 250,000 steps, seeds 31/43/59/71/89. Reward,
+discount, target sync and step cap are unchanged. Exploration now depends on steps, not
+episodes (.30 to .07 over 250,000 steps, floor .05), and boards and exploration
+have separate random streams, so arms with one seed play one list of boards.
+
+| Arm | Escape inputs | Training filter | Clip |
+|---|---|---|---:|
+| A | none | none | off |
+| B (reference) | all five | none | off |
+| C | depth only | none | off |
+| D | all five | none | 100 |
+| E | all five | endgame | 100 |
+| F | none | endgame | 100 |
+
+Each policy played games 153000000-153000999 three ways: no filter, verified
+endgame filter, escape filter. This panel had been opened before, so these are
+development results. A 50,000-step screen on three seeds came first, for cost and
+stability only. The 250,000-step runs continue the screened runs exactly.
+
+**Changes.** `escapeFeatures=depth` (schema 10); `epsSteps`/`epsEnd`,
+`splitStreams` and exploration counts in the bench; voting in `planner-eval.ts`;
+`scripts/arms-2b.sh`. Two fixes to the tools: code provenance no longer fails on a
+symlinked `node_modules`, and the paired report accepts arms whose environments
+differ only in the policy inputs their schema names. It rebuilds each fingerprint
+to check this.
+
+**Validation.**
+
+- Four older recipes trained identically before and after the change. A state file
+  saved by the previous commit resumes in the new code.
+- The archived policies replayed all 5,000 recorded 174M games exactly.
+- Every run's settings, checkpoint and game set were checked before use. The
+  report still rejects an environment with a different step cap.
+- 431 tests, typecheck and lint pass.
+- Artifacts: `bench-out/arms-2b/` (`reports/`, `50k/`, `250k/`, `eval-*`, `vote/`,
+  `browser/`). Tables are in `test_history.md`.
+
+**Result: voting.** Hypothesis 1 is rejected. The vote cleared 909 of 1,000 on each
+panel. Seed 71, chosen on 153M, cleared 949 on 174M: the vote is 4.0 points worse
+(95% interval -6.0 to -2.0). It beats only the two weakest members.
+
+**Result: arms,** clears / captures / timeouts of 5,000:
+
+| Arm | No filter | Worst seed | Verified endgame filter |
+|---|---|---:|---|
+| A | 1,669 / 3,331 / 0 | 30.9% | 4,985 / 9 / 6 |
+| B | 3,624 / 1,320 / 56 | 42.2% | 4,963 / 12 / 25 |
+| C | 4,674 / 323 / 3 | 90.5% | 4,982 / 9 / 9 |
+| D | 4,539 / 449 / 12 | 89.4% | 4,989 / 8 / 3 |
+| E | 4,944 / 42 / 14 | 98.5% | 4,970 / 22 / 8 |
+| F | 0 / 5,000 / 0 | 0% | 4,990 / 0 / 10 |
+
+- Without a filter: C beats B by 21.0 points (19.7 to 22.3), clipping adds 18.3
+  (D against B, 16.8 to 19.6), and the training filter adds 8.1 more (E against D,
+  7.0 to 9.2). Depth alone beats all five inputs plus clipping by 2.7 (1.5 to 3.9).
+- With the verified endgame filter every arm clears at least 99.3%. E is 0.4 points
+  below D (-0.8 to -0.02), and the same amount below F, where the interval includes zero.
+- Cost: B trains at about 21,500 steps per CPU second, C at 35,700 (40% less CPU),
+  E at 19,800. In the browser, without a filter, one action choice takes C 29-34%
+  less time than B at p95 (about 27 against 40 microseconds). All five inputs add
+  about 8 microseconds on average, depth alone about 2.
+
+**Failures and surprises.**
+
+- B was meant to resemble the Gate 1 policies and is 17.6 points worse than them on
+  the same games. Its weights are not unusually large. Seeds 43 and 59 are the
+  weak ones (511 and 422 clears). The exploration schedule, random streams and
+  board lists all changed at once, so the cause is not known. Unclipped training
+  with all five inputs is therefore fragile, and gains over B look larger than
+  gains over Gate 1: E +8.8, C +3.4, D +0.7 (interval includes zero).
+- E's 5,000 unfiltered games are identical to its escape-filtered games. It has
+  learned to obey the filter. It still needs the escape search for its inputs.
+- F clears nothing without a filter. E and F both learned almost no weight for
+  nearby ghosts, because the filter made that input irrelevant in training. E can
+  still see danger through the escape inputs, F cannot.
+- F's five policies play identically, and A's five play only three different ways.
+  Their training seeds are not five independent results.
+- Behind the endgame filter about 35% of training decisions had one allowed move,
+  so only 10% were random choices, against 16% in the unfiltered arms.
+
+**Limitations.** One opened panel. The machine was running other jobs, so the
+browser figures are not the idle measurement the plan asked for; arms were
+interleaved on the same states, so the ratios are more reliable than the times.
+C and D differ in two ways (inputs and clip), so that comparison has no single cause.
+
+**Decision.** E is the research candidate. C is kept as the cheaper one, since it
+loses nothing to B and passes the 25% latency rule, although the saving is
+hundredths of a millisecond per move. No default changes: the plan excludes it
+at this stage, and with the production filter on no arm gains 2 points. Drop
+voting. Untested: depth alone with E's filter and clip.
+
+**Lesson.** A filter used in training hides what the policy failed to learn. Always
+score a policy without it. Recheck the reference arm against its archive before
+quoting gains over it.
+
+## 2026-12-25 — Escape depth alone with the endgame training filter (arm G)
+
+**Context.** Phase 2B left one combination untested: arm C's single input (escape
+depth) with arm E's training filter (endgame) and clip (100). E was the candidate
+and C the cheaper option.
+
+**Hypotheses,** stated before the results. Without a play filter, G clears more
+boards than C, and is within 0.5 points of E. If the second holds, G replaces E.
+
+**Setup.** `scripts/arms-2b.sh full` with a new arm G. Steps, seeds, exploration,
+games and play filters are those of the 2026-12-24 entry. G was trained straight to
+250,000 steps, with no 50,000-step screen.
+
+**Validation.** All five runs passed `check-run.ts`, and every evaluated checkpoint
+matches its training run. The existing 30 runs were checked again and accepted. The
+paired reports are `bench-out/arms-2b/reports/250k-*-{B,C,E}G.md`. Only the arm
+script changed, so the test suite was not rerun.
+
+**Result,** clears / captures / timeouts of 5,000, and G's paired difference in
+clear rate, in points with a 95% interval:
+
+| Play filter | G | Against E | Against C | Against B |
+|---|---|---|---|---|
+| None | 4,941 / 26 / 33 | -0.06 (-0.72 to 0.64) | +5.3 (4.4 to 6.2) | +26.3 (25.2 to 27.5) |
+| Verified endgame | 4,990 / 1 / 9 | +0.40 (-0.02 to 0.86) | +0.16 (-0.10 to 0.40) | +0.54 (0.18 to 0.88) |
+| Escape | 4,921 / 26 / 53 | -0.46 (-1.20 to 0.26) | +0.58 (-0.14 to 1.28) | +9.8 (8.7 to 10.9) |
+
+- Without a filter G's worst seed clears 98.4%, against 98.5% for E and 90.5% for C.
+- G has fewer captures than E (26 against 42) and more timeouts (33 against 14).
+- G trains with about 30% less CPU than E and 25% more than C.
+
+**Failures and surprises.**
+
+- E plays exactly as if the escape filter were on. G does not: 318 to 636 of each
+  policy's 1,000 games differ, and it clears slightly more without that filter
+  (4,941) than with it (4,921).
+- Like E and F, G learned almost no weight for nearby ghosts. The depth input
+  carries the danger signal.
+- The first cost measurement ran beside the evaluations and was two to three times
+  too slow. It was discarded and repeated.
+
+**Limitations.** The first hypothesis holds. The second holds for the estimate only:
+the interval does not rule out a loss of up to 0.7 points. The panel is the same
+opened one. The machine was still busy during the cost measurement. G's browser
+latency was not measured; it computes the same inputs as C.
+
+**Decision.** G replaces E as the research candidate, by the rule set beforehand. E
+stays as the comparison. Defaults are unchanged: with the production filter G gains
+0.54 points over B, below the required 2.
+
+**Lesson.** Once training used the filter and clip, the other four escape inputs
+added cost and no measurable clears. Retest which inputs matter after changing the
+training recipe.
+
+## 2026-12-29 — Phase 3 cost pilot: labels for which risks pay off
+
+**Context.** Phase 3 of the December 17 review needs labelled learner decisions.
+Before sizing that dataset, a 100-game pilot measures what one state costs and
+whether eight futures per move give usable labels.
+
+**Hypotheses,** written before the pilot ran. (A six-game smoke test had already
+shown about 10 ms per state, so cost is measured, not predicted.)
+
+1. For at least 10% of arm B's risky decisions (the chosen move is not one of the
+   longest escapes), another move lowers the 16-step capture risk by 25 points or more.
+2. Choosing the move with eight futures keeps at least 80% of the risk reduction
+   that 32 futures find, scored on 32 other futures.
+3. For arm G such decisions are under 1% of all decisions.
+
+**Setup.** New collector `scripts/collect-risk-data.ts`. The five B and five G
+policies each played the same 100 new games (seeds from 181000000, not used before)
+with no play filter. Up to four random decisions of each kind were kept per game:
+
+- risky: the chosen move is not one of the longest escapes;
+- stall: 30 or more steps since the last pellet;
+- junction: three or more legal moves;
+- ordinary: the rest.
+
+The kind never depends on how the game ended. Every legal move was then played for
+16 steps under the same ghost seeds, continuing with the same frozen policy. A
+future still running at step 16 is marked `cut`, not counted as survival to the end.
+The run with 8 futures measured cost; a second with 64 measured label quality.
+Averages are weighted back to how often each kind of decision occurs. Games 0–59 are
+for training, 60–79 for calibration and 80–99 for development, fixed by game number.
+
+**Validation.** `src/riskStates.test.ts` checks that labelling does not disturb the
+source game, that more futures only extend the same list, and that the cheap fork
+plays like the full one. The 8-future file is an exact prefix of the 64-future file in
+all 1,000 games. Typecheck and lint clean, 433 of 433 tests. Data and report:
+`bench-out/risk-pilot/`.
+
+**Result.**
+
+| | B | G |
+|---|---:|---:|
+| Clears / captures / timeouts of 500 | 348 / 140 / 12 | 494 / 6 / 0 |
+| Labelled states | 7,132 | 5,922 |
+| Simulator steps per state, 8 futures | 294 | 286 |
+| Milliseconds per state, 8 futures | 15.9 | 7.4 |
+| Bytes per state, raw / gzipped | 1,781 / 75 | 1,755 / 76 |
+| 16-step capture risk of the chosen move | 0.73% | 0.05% |
+| Decisions where another move cuts that risk by 25+ points | 0.51% (0.32 to 0.75) | 0.01% (0.00 to 0.03) |
+
+1. **Rejected.** 4.6% (3.4 to 5.8) of B's risky decisions have such a move, not 10%.
+2. **Held.** Eight futures keep 91% (83 to 97) of the reduction that 32 find for B.
+   Stalls keep only 57%, from eight states, so that figure is weak.
+3. **Held.** 0.01% for G: nine such states in 5,922.
+
+**Failures and surprises.**
+
+- Only 40% of B's avoidable risk is in decisions where it took a shorter escape. 38%
+  is in ordinary corridor moves. A model that acts only on escape disagreements would
+  miss most of it.
+- With 32 futures, the best single move removes about 46% of B's 16-step risk. Taking
+  the longest escape instead removes about 11%.
+- The report script crashed on G's rare kinds, where some resamples had nothing to
+  divide by. Fixed; B's figures were not affected.
+
+**Limitations.** Times are wall-clock on a shared machine with five jobs running. The
+16-step windows overlap, so one capture is counted at several decisions, and these
+percentages do not convert to games won. "Successful risky moves" were not sampled
+separately; the source game's outcome is stored instead.
+
+**Decision.** Cost does not limit this dataset. Collect from B; G has almost nothing to
+learn from at this horizon. A sensible size is 1,000 games for each B policy with up
+to 20 decisions of each kind: at most 400,000 states, under two CPU hours and about
+0.7 GB raw. Before collecting or fitting, play full games where B picks its
+move from the eight-future labels themselves. That is the best a model of these labels
+could be expected to do. If it does not beat B by 2 points, stop there.
+
+**Lesson.** Score a label-based choice on futures it did not see. Check where the
+avoidable risk is before deciding which decisions a model may change.
+
+## 2026-12-29 — Full games played from the risk labels themselves
+
+**Context.** The pilot above showed that labels are cheap and that one better move
+often removes near-term risk. It could not show whether that wins games. This test
+gives B the labels directly at every decision, before any model is trained.
+
+**Hypotheses and rule,** written before the run.
+
+1. Taking the move with the fewest captures in eight 16-step futures ("lowest")
+   clears at least 2 points more games than B alone, in at least four of five seeds,
+   with at most 0.5 points more timeouts. If it does not, stop work on these labels.
+2. It also beats the longest-escape filter, which uses escape depth alone.
+3. Random replacement at the same rate does not help.
+
+One stricter variant ("margin") changes a move only if the new one has at most one
+capture and at least two fewer. New games from 182000000, 100 per policy. If the
+interval for the first difference contains 2 points, extend to 200 games.
+
+**Setup.** `scripts/risk-label-play.ts`, the five B policies, 100 shared games each.
+Labels come from eight simulated futures with their own ghost seeds, never the live
+game's. If the policy's own move is not captured in any of them, it is kept. The random
+control uses each policy's own "lowest" change rate.
+
+**Validation.** A test checks that the counts match the pilot's recorded labels and
+leave the live game unchanged. The report requires every mode to cover the same games.
+Data and report: `bench-out/risk-play/`.
+
+**Result,** of 500 games, paired difference to B alone in points with a 95% interval
+over games:
+
+| Mode | Clears / captures / timeouts | Difference | Games gained / lost | Moves changed |
+|---|---|---|---|---:|
+| B alone | 367 / 123 / 10 | | | |
+| Longest escape | 448 / 4 / 48 | +16.2 (11.6 to 21.0) | 114 / 33 | not counted |
+| Lowest | 483 / 6 / 11 | +23.2 (19.4 to 27.4) | 121 / 5 | 0.28% |
+| Margin | 475 / 8 / 17 | +21.6 (18.2 to 25.2) | 111 / 3 | 0.14% |
+| Random | 333 / 164 / 3 | -6.8 (-10.6 to -3.0) | 25 / 59 | 0.22% |
+
+1. **Held.** "Lowest" gains 3 to 56 points in all five seeds, with 0.2 points more
+   timeouts. The interval excludes 2 points, so the run was not extended.
+2. **Held.** "Lowest" beats the longest-escape filter by 7.0 points (4.0 to 10.0).
+   It avoids most of that filter's timeouts.
+3. **Held.** Random changes lose games.
+
+**Failures and surprises.**
+
+- Changing about one move in 360 removes 95% of B's captures.
+- The gain is uneven. Seeds 31, 71 and 89 were already at 87% or more; most of it comes
+  from seeds 43 and 59.
+- Label play took 7 seconds per game, not the 2 seconds seen in a four-game smoke test
+  of a strong seed. The run took ten minutes instead of the planned four.
+
+**Limitations.** This is an upper bound, not a learned policy: it runs the real
+simulator at every move. Only the training seeds and games listed were tried. The
+random control's realized rate is a little lower than planned (0.22% against 0.28%)
+because the policies with the highest rates lose sooner.
+
+**Decision.** The rule passed: 16-step labels carry enough to win games. But B with
+perfect labels clears 96.6%, and G alone cleared 98.8% on two other panels. A model
+fitted for B is therefore not expected to beat G. Its value would be as a teacher for a
+policy that does not use the escape search. No default changed.
+
+**Lesson.** Test the labels in full games before fitting a model to them, and compare
+that ceiling with the best policy already available.
+
+## 2026-12-29 — The same label test on arm A, which has no escape inputs
+
+**Context.** B with its own labels still trails G. The labels are worth more if they lift
+a policy that does not use the escape search. Arm A has the nine basic inputs only.
+
+**Hypotheses and rule,** written before the run. Same script, modes and 100 games from
+182000000 as the B test, five A policies, plus G alone on those games.
+
+1. "Lowest" clears at least 2 points more than A alone, in at least four of five seeds,
+   with at most 0.5 points more timeouts.
+2. "Lowest" comes within 2 points of G alone, or beats it (point estimate). Only then is
+   a search-free model worth fitting, because these labels are its upper bound.
+
+The games are reused, so this compares arms on equal games; it is not fresh evidence for B.
+
+**Setup and validation.** Same script and report as the B test, unchanged. The report
+confirmed that all modes cover the same 500 games. Data: `bench-out/risk-play-a/`;
+G alone: `bench-out/risk-play-a-ref/`.
+
+**Result,** of 500 games, points with a 95% interval over games:
+
+| Mode | Clears / captures / timeouts | Difference to A alone | Games gained / lost | Moves changed |
+|---|---|---|---|---:|
+| A alone | 165 / 335 / 0 | | | |
+| Longest escape | 482 / 1 / 17 | +63.4 (55.8 to 71.6) | 322 / 5 | not counted |
+| Lowest | 490 / 10 / 0 | +65.0 (57.6 to 72.8) | 325 / 0 | 1.20% |
+| Margin | 475 / 25 / 0 | +62.0 (53.6 to 70.4) | 318 / 8 | 0.77% |
+| Random | 76 / 424 / 0 | -17.8 (-26.6 to -8.6) | 44 / 133 | 1.19% |
+
+G alone on the same games: 497 / 3 / 0.
+
+1. **Held.** "Lowest" gains 64 to 66 points for every policy, with no timeouts.
+2. **Passed on the point estimate, not proven.** "Lowest" is 1.4 points behind G alone
+   (-4.2 to +0.8), inside the 2-point limit, but the interval reaches past it.
+
+B with its labels is 2.8 points behind G alone on these games (-4.6 to -1.0).
+
+**Failures and surprises.**
+
+- The five A policies play only three different ways (also noted for phase 2B), so
+  "all five seeds" is weaker than it sounds. The ten captures come from three games.
+- A gains far more from its labels than B, and ends level with it (+1.4, -1.6 to 4.0).
+- The longest-escape filter does almost as well for A: "lowest" is 1.6 points better
+  (-1.8 to 4.8). The labels' advantage there is not established.
+
+**Limitations.** Upper bound with the real simulator at every move, on reused games.
+A learned model will miss some risky states, and it must act on 1.2% of moves, against
+0.28% for B.
+
+**Decision.** Fitting one small search-free risk model on A's states is justified. It
+should not be expected to beat G: the aim is similar play without the escape search.
+No default changed.
+
+**Lesson.** Check that policies from different seeds play differently before counting
+them as independent agreement.
+
+## 2026-12-29 — Collecting risk labels on arm A's states
+
+**Context.** Fitting a search-free risk model on A needs labelled states. A alone dies
+around step 316, and a corrected A plays on past step 470. A model trained only on A's
+own games would meet late-game states it never saw.
+
+**Hypothesis,** written before the run. Games guided by the labels contain far more
+stall and late-game decisions than A's own games, and avoidable risk is common enough in
+both to train on (at least 1,000 training states where the best move has at least 2 of
+8 fewer captures than A's own).
+
+**Configuration.** A policies 31, 43 and 71 only: 59 and 89 play the same games as 43.
+1,000 games from 183000000, each played twice per policy: by A alone, and guided by the
+least-captured move. Eight futures, up to 20 decisions of each kind per game.
+Labels always describe A's own continuation after the first move.
+Split fixed now by game number, across all policies and both sources: 0–599 training,
+600–799 calibration, 800–999 development.
+
+**Validation.** `scripts/risk-data-check.py` found all 6,000 games once each, one policy
+file per seed, one code version, and complete futures for every legal move. The guided
+collector plays the same games as the "lowest" full-game test (25 checked). Typecheck
+and lint clean, 435 of 435 tests. Data and report: `bench-out/risk-data-a/`.
+
+**Result.** 361,120 labelled states, 640 MB, 18 minutes with 12 jobs (170 CPU minutes).
+
+| | A's own games | Guided games |
+|---|---:|---:|
+| Clears / captures / timeouts of 3,000 | 902 / 2,098 / 0 | 2,885 / 115 / 0 |
+| Labelled states | 167,979 | 193,141 |
+| Training states | 100,581 | 116,606 |
+| Training states from step 316 on | 16,513 | 44,467 |
+| Training states during a stall | 4,215 | 13,663 |
+| 16-step capture risk of A's move, training decisions | 3.46% | 1.15% |
+| Training states with 2+ fewer captures possible | 5,351 | 1,741 |
+| The same, share of training decisions | 2.19% | 0.60% |
+
+**Held.** Guided games hold about three times the stall and late-game states, and the
+training part has 7,092 states with a clearly safer move.
+
+**Failures and surprises.**
+
+- The run took 18 minutes, not the planned 11.
+- The three policies often play the same game: 464 of 1,000 own games and 100 of 1,000
+  guided games are identical in all three. The real sample is smaller than the counts.
+- In guided games a clearly safer move exists in only 1 of 165 decisions. A model with
+  few false alarms matters as much as one that finds the risky states.
+
+**Limitations.** A "safer move" here is chosen and scored on the same eight futures, so
+some are luck. Fit to the capture shares, not to the best-looking move. States hold the
+ghosts and nine inputs per move, but not the pellet map; that needs a replay by seed.
+
+**Decision.** The data is sufficient for one small model. Weight by natural frequency
+when calibrating. No default changed.
+
+**Lesson.** Collect states from the corrected policy as well as the original one: the
+correction changes which states are visited and how rare the useful ones are.
+
+## 2026-12-29 — Confirmation: arm G against the current default on unused games
+
+**Context.** G (escape depth input, endgame training filter, clip 100) is the research
+candidate, but every G result so far is on opened games. On the 153M panel the current
+recipe with G's exploration schedule (arm F) and G both cleared 4,990 of 5,000 behind the
+verified-endgame play filter, so a tie is the likely outcome.
+
+**Arms,** five training seeds (31, 43, 59, 71, 89), 250,000 steps each:
+
+- *Default*: today's bench defaults, retrained on current code. Incumbent.
+- *G*: the frozen phase 2B checkpoints.
+- *Default + depth*: today's bench defaults with `escapeFeatures=depth`. G was trained with
+  a per-step exploration schedule and split random streams that the app does not have, so
+  this is the recipe that would actually ship.
+
+**Games.** 5,000 new games from 184000000, the same for every policy. The panel is retired
+after this. All three play behind verified-endgame; G and default + depth also play unfiltered.
+
+**Pass rule, written before training the two default recipes and before any of these games
+ran.** Intervals are 95%, paired by training seed and game, resampled by game.
+
+1. *Better player:* with verified-endgame, the lower bound of the clear-rate difference
+   from the incumbent is above zero, and captures are no higher.
+2. *Same player with less assistance:* without a filter, at least 99.5% clears, no more
+   captures than the incumbent, and a lower bound above -0.5 points.
+3. Either way, browser p95 per move choice is below 16.7 ms.
+
+Defaults change only if default + depth meets 1 or 2, and 3. If only G passes, the
+exploration schedule must be ported to the app first. If neither passes, defaults stay.
+
+**Validation.** All ten new runs passed `check-run.ts`. The five default runs have exactly
+the weights of the December 15 runs, so current code still trains the same policies. The
+report found the same 5,000 games in every arm and matched every checkpoint to its run.
+Artifacts: `bench-out/confirm-184/` (report.md, eval, run, browser).
+
+**Result,** clears / captures / timeouts of 25,000, and the paired difference from the
+default in points:
+
+| Player | Result | Clear rate | Against default |
+|---|---:|---:|---:|
+| Default | 24,889 / 66 / 45 | 99.56% | |
+| G | 24,900 / 79 / 21 | 99.60% | +0.04 (-0.11 to 0.19) |
+| Default + depth | 24,886 / 90 / 24 | 99.54% | -0.01 (-0.22 to 0.18) |
+| G, no filter | 24,662 / 173 / 165 | 98.65% | -0.91 (-1.15 to -0.67) |
+| Default + depth, no filter | 24,635 / 211 / 154 | 98.54% | -1.02 (-1.30 to -0.74) |
+
+Browser time per move choice behind verified-endgame, on shared states: p95 0.45-0.50 ms,
+p99 2.5-2.8 ms, slowest 5.0 ms, with no measurable difference between the three. Without a
+filter, one choice takes 4.6-6.3 microseconds on average for the default inputs and 6.0-7.6
+with depth.
+
+**Rule.** 1 fails: both lower bounds are below zero and captures are higher. 2 fails: clears
+are under 99.5%, captures higher and the lower bounds below -0.5. 3 passes.
+
+**Failures and surprises.**
+
+- The depth input trades timeouts for captures: about half the timeouts, more captures.
+- G unfiltered was 98.8% on the opened panel and 98.65% here, so that result held up.
+- The default clears 99.56% on this larger panel, below the 99.7-99.8% of the earlier
+  1,000-game panels.
+- The policies are not five independent samples. Default seeds 31, 43 and 59 have the same
+  totals but play differently; two G seeds play all 5,000 games identically.
+- The games took 80 minutes, not the 12-15 estimated from a 100-game smoke test.
+
+**Limitations.** Intervals resample games, not training runs. Browser timing used the
+seed-31 policies and 14 to 15 games per arm. It covers the move choice only, not a full
+watch frame, which would matter only for a promotion.
+
+**Decision.** Defaults stay unchanged in the app and the bench. G remains the best player
+without a filter. Its speed is not a problem, so the search-free risk model stays on hold.
+The 184000000-184004999 panel is now opened.
+
+**Lesson.** Behind a strong play filter, better weights barely show. Gains there have to
+come from the filter itself or from the losses it still allows.
+
+## 2026-12-29 — Why the default player still loses: a ghost trapped at the house door
+
+**Context and hypotheses.** Behind verified-endgame the default clears 99.56% of the
+184000000 panel, with 66 captures and 45 timeouts in 25,000 games. First hypothesis: the
+filter starts looking for the leftover pellets too late (40 steps without a pellet), so a
+shorter delay turns timeouts into clears. Second, after tracing: the timeouts come from the
+maze, so closing the pocket at the ghost-house door removes them.
+
+**Method.** All games here are the opened 184000000-184004999 panel with the five default
+policies, so this is development evidence.
+
+1. The 111 lost games were replayed under eight filter settings.
+2. Stall delays 8, 15, 25 and 40 were compared on all 25,000 games with the cheaper
+   endgame filter.
+3. `scripts/filter-loss-trace.ts` replayed each loss. A second trace counted steps where a
+   released ghost had stayed on tiles (13-14, 11-12) for at least 12 steps in a row.
+4. The 25,000 verified-endgame games were replayed with tiles (13,12) and (14,12) changed in
+   memory from open floor to ghost-house floor. That also removes their two pellets. The
+   policies were not retrained and no tracked file changed.
+
+**Result.**
+
+- *Delay:* no useful effect on full panels. Delay 15 won 78 and lost 84 games against 40.
+- *Trace:* in all 45 timeouts a ghost circled the two-tile pocket above the house door, for
+  94% of all scatter steps (6% in 500 cleared games), almost always the second ghost. Its scatter target
+  is the bottom-right corner, and without reversing it keeps re-entering the pocket. In a
+  game followed step by step, Pac-Man moved back and forth one to three steps from a pellet
+  because the escape-depth rule kept removing the last step.
+- *Pocket closed:*
+
+| Maze | Clears / captures / timeouts | Clear rate |
+|---|---:|---:|
+| Current | 24,889 / 66 / 45 | 99.56% |
+| Pocket closed | 24,903 / 97 / 0 | 99.61% |
+
+Paired differences in points, 95% intervals resampled by game: clears +0.06 (-0.14 to 0.24),
+captures +0.12 (-0.05 to 0.30), timeouts -0.18 (-0.26 to -0.11).
+
+- *Captures:* in hindsight, 50 of 66 could still be escaped 12 steps earlier by a move the
+  filter allowed, 37 of 66 at 8 steps and 23 of 66 at 4.
+
+**Failures and surprises.**
+
+- On lost games only, delay 15 looked excellent: it saved 31 of 45 timeouts. The full panel
+  showed as many new losses. The closed maze shows the same trap: all 111 lost games became
+  clears, and 97 cleared games became captures.
+- Captures did not fall with the timeouts, and may have risen. The policies learned on the
+  maze with the pocket, so this does not show what a player trained on the closed maze does.
+- The policies overlap heavily: the losses are 58 distinct games on the current maze and 50
+  on the closed one.
+
+**Decision.** No default, filter or maze changed. The pocket looks like a mistake in the
+classic maze, since in the arcade game that is the door, but closing it changes the game:
+old scores stop being comparable and saved policies were trained on another board. Before
+deciding, retrain the default recipe on the closed maze and compare on unused games.
+
+**Lesson.** Replaying only the losses makes almost any change look good, because any change
+reshuffles the rare failures. Count new losses on the full panel. And when every failure of
+one kind shares a location, check the board before tuning the player.
+
+## 2026-12-30 — Retraining the default recipe on the closed maze
+
+**Context and hypothesis.** Closing the ghost-door pocket removed every timeout but left the
+clear rate level, with players trained on the maze that has the pocket (entry of 2026-12-29).
+Hypothesis: a player trained on the closed maze clears more games there than the current
+player does on the current maze.
+
+**Arms.** Default recipe, training seeds 31, 43, 59, 71 and 89, 250,000 steps, all behind
+verified-endgame. The closed maze exists in memory only.
+
+- *Current:* the default policies on the current maze.
+- *Old player, closed maze:* the same policies with the pocket closed.
+- *Retrained:* new policies trained and played with the pocket closed.
+
+**Games.** 5,000 new games from 185000000, the same for every policy and arm (75,000 in
+total). The panel is retired after this.
+
+**Rule, written before training or any of these games ran.** Intervals are 95%, paired by
+training seed and game, resampled by game.
+
+1. *Better:* retrained minus current has a clear-rate lower bound above zero. Recommend the
+   closed maze on results.
+2. *Safe correction:* otherwise, that lower bound is above -0.25 points and timeouts fall.
+   The closed maze can then be justified only as a correction of the board.
+3. If neither holds, leave the maze alone.
+
+Retrained minus old player, both on the closed maze, says whether retraining matters. The
+maze itself changes only if the user decides so.
+
+**Validation.** All five runs passed `check-run.ts` at 250,000 steps. Run and evaluation
+manifests carry the closed maze's fingerprint, which differs from the current maze's. Every
+arm holds the same 5,000 games per policy. Artifacts: `bench-out/closed-185/` (run, eval,
+`closed.ts`, `sum.py`, `pooled.py`, report-closed.md).
+
+**Result,** 25,000 games per arm:
+
+| Arm | Clears / captures / timeouts | Clear rate |
+|---|---:|---:|
+| Current | 24,883 / 74 / 43 | 99.53% |
+| Old player, closed maze | 24,892 / 108 / 0 | 99.57% |
+| Retrained | 24,898 / 102 / 0 | 99.59% |
+
+Paired differences in points:
+
+| Comparison | Clears | Captures | Timeouts |
+|---|---:|---:|---:|
+| Retrained - current | +0.06 (-0.12 to 0.24) | +0.11 (-0.06 to 0.29) | -0.17 (-0.26 to -0.10) |
+| Retrained - old player, closed | +0.02 (-0.08 to 0.12) | -0.02 (-0.12 to 0.08) | 0 |
+| Old player, closed - current | +0.04 (-0.15 to 0.22) | +0.14 (-0.04 to 0.31) | -0.17 (-0.26 to -0.10) |
+
+**Rule.** 1 fails: the lower bound is below zero. 2 passes: the lower bound is above -0.25
+and there are no timeouts.
+
+**Failures and surprises.**
+
+- Captures rose on this panel and on the 184000000 one. Pooled, for the same policies on
+  50,000 games per maze, that is +0.13 points (0.01 to 0.25). This pooling was chosen after
+  seeing both results, so treat it as a sign, not a confirmation. A likely reason, not
+  tested: a ghost stuck at the door is out of play, and closing the pocket frees it.
+- Retraining made no measurable difference, so the old policies carry over in strength.
+- The five retrained policies play only three different ways, the current ones four.
+- The games took 86 minutes with 16 jobs, not the 15 to 45 estimated.
+
+**Limitations.** Intervals resample games, not training runs. Only the classic maze with two
+ghosts was tested.
+
+**Decision.** The hypothesis is not supported: no gain in clears. The closed maze is
+justified only as a correction of the board, which is the user's choice. The maze, defaults
+and filter are unchanged. The 185000000-185004999 panel is now opened.
+
+**Lesson.** Removing a whole class of failure need not raise the score. The trapped ghost
+cost a few timeouts but probably also prevented some captures.
+
+## 2026-12-30 — Closing the ghost-door pocket in the classic maze
+
+**Context and hypothesis.** The user chose to match the arcade board at the ghost-house
+door, after the two entries above showed no gain in clears. Hypothesis: the edited maze file
+behaves exactly like the maze tested in memory, so those results describe the shipped board.
+
+**Change.** In `src/mazes/mazes.ts`, tiles (13,12) and (14,12) of `pacman-classic` went from
+open floor to ghost-house floor. Ghosts can leave through them but not return, and they hold
+no pellets, so a game has two fewer. The maze ID and the bundled policy are unchanged.
+
+**Validation.** Retrained seeds 31, 43, 59, 71 and 89 with the ordinary bench and played 60
+games each from the 185000000 panel (`bench-out/closed-185/shipped/`). A new test in
+`src/mazes/mazes.test.ts` fails on the old board and passes on the new one. Typecheck, lint
+and all 436 tests pass. A production build opened as a local page (the dev server would not
+start, as it picked up Node 12) draws the doorway without pellets and plays without errors.
+
+**Result.** Weights and environment fingerprint are identical to the in-memory runs for all
+five seeds, and 300 of 300 games match in outcome, steps and pellets left. The bundled
+policy's result on this board is therefore the one already measured: 4,982 of 5,000 clears,
+18 captures, no timeouts.
+
+**Failures and surprises.** One test failed: `src/rl/frozenPlayer.test.ts` compares 12 games
+with an archive played on the old board. It now reopens the door for that test, which keeps
+the original archive as evidence instead of recording new numbers.
+
+**Limitations.** Scores from before this change are from the old board. Bench manifests show
+which board a run used, but a policy file does not, and old policies load without a warning.
+They played as well on the new board as on the old one. The real arcade maze also has no
+pellets in the corridors around the ghost house; this maze still does.
+
+**Decision.** The closed maze is the classic maze from now on.
+
+**Lesson.** When a board changes, keep archived games on the board they were played on.
+Re-recording them would make the test pass but discard what it proved.
+
+## 2026-12-31 — Merging the independent motion work with the closed maze
+
+**Context and hypothesis.** PR 66 and `master` both grew from `e7f8755` and each built
+separate action sets, policy schemas, run checks and exact resume. The merged code should
+train and play the default recipe exactly as `master` did, and keep the PR's stricter checks.
+
+**Change.** The PR's version is the base wherever both sides had the same feature: recipe
+fingerprint, `checkRun=`, rules version and maze fingerprint. From `master` come the escape
+depth input (schema 10), reuse of the next observation, policy voting in `planner-eval.ts`,
+the arm scripts and the closed doorway. `arms-2b.sh` now passes one list of flags to both
+training and its check. `eval-motion.ts` rejects game seeds outside 32 bits (review comment
+on the PR).
+
+**Validation and result.** Typecheck, lint, build and 515 tests pass. Seed 31 trained for
+250,000 steps gives the same weights as `bench-out/closed-185/run/31`, and 60 games from
+185000620 match in outcome, steps and pellets left. A depth-only run stopped at 2,000
+steps, continued to 4,000 and passed its recipe check; the same check with all five escape
+inputs was refused.
+
+**Consequences.**
+
+- Run states saved by `master` before this merge (`training-state@1`) cannot be resumed.
+  Their policy files still load.
+- An evaluation made when a run is stopped is provisional and is dropped on resume.
+- The PR's results of 2026-12-29 to 2026-12-31 are from the board with the open doorway.
+  Its five neural checkpoints clear 93 of the same 1,000 games on the closed board, against
+  72 before (86, 4, 2, 0 and 1 by seed). The linear controls were not replayed.
+- The bundled policies have no maze fingerprint, so they still load. Fingerprinted
+  policies trained on the open doorway are refused unless passed as `transferPolicy=<path>`.
+
+**Decision.** Keep the closed maze and unchanged defaults. Replay or retrain the linear
+controls on the closed board before comparing them with new neural results.
+
+**Lesson.** A fixed seed names the same game only on the same board. Record the maze
+fingerprint with every published score, not only with the policy.

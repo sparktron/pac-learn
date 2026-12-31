@@ -29,11 +29,11 @@ const lines = (dir: string, file: string): string[][] =>
 
 /** Everything a run leaves behind, apart from times and speeds. */
 const outcome = (dir: string) => {
-  const { agent, env, rng, episodeRng, exploration, counters, stats, csvBytes: _bytes } = readTrainingState(join(dir, 'training-state.bin'));
+  const { agent, env, decision, rng, episodeRng, exploration, counters, stats, csvBytes: _bytes } = readTrainingState(join(dir, 'training-state.bin'));
   const { elapsedMs: _elapsed, episodeElapsedMs: _episode, ...counts } = counters;
   const { timestamp: _time, ...policy } = JSON.parse(readFileSync(join(dir, 'policy-latest.json'), 'utf8'));
   return {
-    agent, env, rng, episodeRng, exploration, counts, stats, policy,
+    agent, env, decision, rng, episodeRng, exploration, counts, stats, policy,
     episodes: lines(dir, 'episodes.csv').map(row => row.filter((_, i) => i !== 5)), // stepsPerSec
     evals: lines(dir, 'evals.csv'),
   };
@@ -49,6 +49,8 @@ describe('bench resume', () => {
       flags: ['algorithm=tabular', 'nStep=3', 'endgameCurriculum=0.5', 'eps=0.21', 'epsDecay=0.99', 'epsMinDecay=0.99', 'epsMinFloor=0.05', 'seed=31'] },
     { name: 'a warm-started 14-feature policy with 4-step returns', stops: [1_501], total: 3_200, warm: true,
       flags: ['nStep=4', 'trainActions=none', 'playActions=escape', 'seed=43'] },
+    { name: 'escape depth only with a step schedule and split streams', stops: [1_501, 3_207], total: 4_600,
+      flags: ['escapeFeatures=depth', 'trainActions=none', 'playActions=none', 'epsSteps=5000', 'epsEnd=0.07', 'splitStreams=1', 'seed=31'] },
   ])('matches an uninterrupted run: $name', async ({ name, flags, stops, total, warm }) => {
     const base = join(root, name.replace(/\W+/g, '-'));
     const start = `${base}-start.json`;
@@ -73,6 +75,7 @@ describe('bench resume', () => {
     // The stop is a real one: unfinished episode, decayed exploration, target behind the weights.
     const stopped = readTrainingState(join(parts, 'training-state.bin'));
     expect(stopped.env.fields.stepCount).toBeGreaterThan(0);
+    expect(stopped.decision).toBeTruthy();
     expect(stopped.agent.pending).toHaveLength(Number(flags.find(f => f.startsWith('nStep='))?.slice(6) ?? 1) - 1);
     if (stopped.agent.algorithm === 'linear') expect(stopped.agent.wTarget).not.toEqual(stopped.agent.w);
 

@@ -1,10 +1,12 @@
 import { MAZES, policyMazeProblem } from '../mazes/mazes';
 import { ENV_RULES_VERSION, isRulesVersion, type RulesVersion } from '../env/rulesVersion';
 import type { EnvParams } from '../env/environment';
+import type { EscapeFeatures } from '../env/escapeRoutes';
 import type { ActionSets } from './actionSets';
 import {
   CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION,
   CORRIDOR_FEATURE_SCHEMA_VERSION,
+  ESCAPE_DEPTH_FEATURE_SCHEMA_VERSION,
   ESCAPE_FEATURE_SCHEMA_VERSION,
   FEATURE_SCHEMA_VERSION,
   MOTION_FEATURE_SCHEMA_VERSION,
@@ -18,11 +20,12 @@ import { LINEAR_HYPER_DEFAULTS } from './hyperDefaults';
 
 /** Feature schema version → the observation features it was trained on.
  *  Version 12 adds six motion features to the nine base features. */
-const SCHEMA_FEATURES: Partial<Record<number, { corridorExitFeature: boolean; escapeFeatures: boolean; motionFeatures: boolean }>> = {
+export const SCHEMA_FEATURES: Partial<Record<number, { corridorExitFeature: boolean; escapeFeatures: EscapeFeatures; motionFeatures: boolean }>> = {
   [FEATURE_SCHEMA_VERSION]: { corridorExitFeature: false, escapeFeatures: false, motionFeatures: false },
   [CORRIDOR_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: true, escapeFeatures: false, motionFeatures: false },
   [ESCAPE_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: false, escapeFeatures: true, motionFeatures: false },
   [CORRIDOR_ESCAPE_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: true, escapeFeatures: true, motionFeatures: false },
+  [ESCAPE_DEPTH_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: false, escapeFeatures: 'depth', motionFeatures: false },
   [MOTION_FEATURE_SCHEMA_VERSION]: { corridorExitFeature: false, escapeFeatures: false, motionFeatures: true },
 };
 
@@ -30,7 +33,7 @@ export interface LinearPolicySchema {
   rulesVersion: RulesVersion;
   version: number;
   corridorExitFeature: boolean;
-  escapeFeatures: boolean;
+  escapeFeatures: EscapeFeatures;
   motionFeatures: boolean;
   featureCount: number;
   mazeId: string;
@@ -63,7 +66,10 @@ export function readLinearPolicySchema(data: unknown, allowTransfer = false): Sc
       + 'older weights were fitted to different features');
   }
   for (const flag of ['corridorExitFeature', 'escapeFeatures', 'motionFeatures'] as const) {
-    if (data[flag] !== undefined && typeof data[flag] !== 'boolean') return fail(`${flag} is not a boolean`);
+    const allowsDepth = flag === 'escapeFeatures';
+    if (data[flag] !== undefined && typeof data[flag] !== 'boolean' && !(allowsDepth && data[flag] === 'depth')) {
+      return fail(`${flag} is not a boolean${allowsDepth ? ' or "depth"' : ''}`);
+    }
     // Legacy corridor schemas inferred this flag from the version alone.
     if (flag === 'corridorExitFeature' && data[flag] === undefined) continue;
     if ((data[flag] ?? false) !== features[flag]) {
