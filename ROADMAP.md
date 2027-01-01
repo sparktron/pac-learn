@@ -1,5 +1,14 @@
 # Development Roadmap — Training Quality
 
+## 2027-01-01 — Check transfer to new training seeds
+
+[Neutral starts](experiments/motion-consistency/README.md) improved the
+neural confirmation mean from 36.52% to 41.96% on 500 different boards.
+Two of five training members declined. Next test paired random and neutral
+output initialization on new training seeds, keeping linear motion as a
+control and the 250k endpoint fixed. Report worst-member and aggregate
+differences across both training and game seeds before changing production.
+
 ## 2026-12-31 — Trace lost games under the lower neural rate
 
 [Matched closed-board runs](experiments/neural-stability/README.md) raised

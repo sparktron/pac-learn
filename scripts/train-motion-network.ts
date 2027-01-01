@@ -1,21 +1,33 @@
-// vite-node scripts/train-motion-network.ts -- OUTPUT_DIR SEED [--original-rate | FROZEN_CHECKPOINT [--diagnostics]]
+// vite-node scripts/train-motion-network.ts -- OUTPUT_DIR SEED [--random-output | --original-rate | --ema | --short-horizon | --init=SEED | FROZEN_CHECKPOINT [--diagnostics | --confirmation]]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SeededRng } from '../src/engine/prng';
 import { reverseAction, type Action } from '../src/engine/types';
 import { PacmanEnvironment } from '../src/env/environment';
 import { encodeMoves, MotionNetwork, networkConfig as cfg, type Experience } from '../src/rl/motionNetwork';
+import { WeightAverage } from '../src/rl/weightAverage';
 import { mazeFingerprint } from '../src/mazes/mazes';
 import { sha256 } from './lib/provenance';
 
 const [root, memberArg, mode, diagnosticArg, ...extraArgs] = process.argv.slice(2);
-const checkpoint = mode === '--original-rate' ? undefined : mode;
+const halfLife = 1000;
+const initOverride = mode?.startsWith('--init=');
+const initSeed = Number(initOverride ? mode?.slice('--init='.length) : memberArg);
+if (initOverride && (!/^--init=\d+$/.test(mode ?? '') || !Number.isInteger(initSeed) || initSeed > 0xffffffff)) {
+  throw new Error('Expected an unsigned 32-bit initialization seed');
+}
+const checkpoint = initOverride || (mode && ['--random-output', '--original-rate', '--ema', '--short-horizon'].includes(mode))
+  ? undefined : mode;
+const gamma = mode === '--short-horizon' ? 0.95 : cfg.gamma;
 const rate = mode === '--original-rate' ? 0.001 : cfg.rate;
 const member = Number(memberArg);
-const diagnostics = !checkpoint || diagnosticArg === '--diagnostics';
+// All non-default training arms reproduce the random-output baseline.
+const zeroOutput = mode === undefined;
+const confirmation = diagnosticArg === '--confirmation';
+const diagnostics = !checkpoint || confirmation || diagnosticArg === '--diagnostics';
 if (!root || !Number.isSafeInteger(member) || extraArgs.length || checkpoint?.startsWith('--')
-  || (diagnosticArg && (diagnosticArg !== '--diagnostics' || !checkpoint))) {
-  throw new Error('Expected OUTPUT_DIR SEED [--original-rate | FROZEN_CHECKPOINT [--diagnostics]]');
+  || (diagnosticArg && (!diagnostics || !checkpoint))) {
+  throw new Error('Expected OUTPUT_DIR SEED [--random-output | --original-rate | --ema | --short-horizon | --init=SEED | FROZEN_CHECKPOINT [--diagnostics | --confirmation]]');
 }
 const dir = join(root, 'neural-' + member);
 mkdirSync(dir);
@@ -24,7 +36,8 @@ if (!checkpoint) {
   const env = new PacmanEnvironment();
   env.setParams({ rulesVersion: 2, motionFeatures: true, ghostAIType: 'classic',
     corridorExitFeature: false, escapeFeatures: false });
-  const net = new MotionNetwork(member);
+  const net = new MotionNetwork(initSeed, zeroOutput);
+  const average = mode === '--ema' ? new WeightAverage(net.weights, halfLife) : undefined;
   const episodes = new SeededRng(member ^ 0x5eed);
   const explore = new SeededRng(member);
   const sampling = new SeededRng(member ^ 0xbadc0de);
@@ -33,7 +46,7 @@ if (!checkpoint) {
   let legal = env.getLegalActionIndices();
   let moves = encodeMoves(obs, legal);
   let games = 0, wins = 0, random = 0, single = 0, requested = 0, loss = 0, updates = 0;
-  const config = { ...cfg, rate, mazeFingerprint: mazeFingerprint(env.params.mazeId), member, steps, epsilon: [0.30, 0.07], floor: 0.05, params: env.params };
+  const config = { ...cfg, ...(zeroOutput ? { zeroOutput } : {}), rate, gamma, ...(initOverride ? { initSeed } : {}), mazeFingerprint: mazeFingerprint(env.params.mazeId), member, steps, epsilon: [0.30, 0.07], floor: 0.05, params: env.params };
   writeFileSync(join(dir, 'config.json'), JSON.stringify(config, null, 2));
   for (let t = 0; t < steps; t++) {
     const eps = Math.max(config.floor, config.epsilon[0] * (config.epsilon[1] / config.epsilon[0]) ** (t / steps));
@@ -49,7 +62,8 @@ if (!checkpoint) {
     if (t + 1 >= cfg.warmup && (t + 1) % cfg.updateEvery === 0) {
       const batch = [];
       for (let b = 0; b < cfg.batch; b++) batch.push(replay[sampling.int(replay.length)]);
-      loss += net.train(batch, rate);
+      loss += net.train(batch, rate, gamma);
+      average?.update(net.weights);
       updates++;
     }
     if ((t + 1) % cfg.targetEvery === 0) net.sync();
@@ -64,13 +78,18 @@ if (!checkpoint) {
       const weights = Array.from(net.weights);
       if (!weights.every(Number.isFinite)) throw new Error('Non-finite weights');
       writeFileSync(join(dir, 'model-' + (t + 1) + '.json'), JSON.stringify({ config, step: t + 1, weights }));
+      if (average) {
+        writeFileSync(join(dir, 'ema-' + (t + 1) + '.json'), JSON.stringify({
+          config: { ...config, emaHalfLifeUpdates: halfLife }, step: t + 1, weights: Array.from(average.weights),
+        }));
+      }
       console.log(JSON.stringify({ step: t + 1, games, wins, random, single, requested, updates, mse: loss / updates }));
     }
   }
 }
 
 // Evaluate a reloaded checkpoint, with no replay, exploration or updates.
-const raw = readFileSync(checkpoint ?? join(dir, 'model-' + steps + '.json'), 'utf8');
+const raw = readFileSync(checkpoint ?? join(dir, (mode === '--ema' ? 'ema-' : 'model-') + steps + '.json'), 'utf8');
 const { config, weights, step } = JSON.parse(raw);
 if (config?.format !== cfg.format || config.features !== cfg.features || config.member !== member
   || !config.params?.motionFeatures || config.params.rulesVersion !== 2
@@ -85,7 +104,9 @@ const fingerprint = mazeFingerprint(test.params.mazeId);
 if (config.mazeFingerprint && config.mazeFingerprint !== fingerprint) throw new Error('Checkpoint maze differs');
 const rows = [];
 const diagnosticRows = [];
-for (let seed = 153000000; seed < 153000200; seed++) {
+const start = confirmation ? 721000000 : 153000000;
+const count = confirmation ? 500 : 200;
+for (let seed = start; seed < start + count; seed++) {
   const rng = new SeededRng(seed ^ 0xe0a1);
   let state = test.reset(seed);
   let previousAction: Action | undefined;

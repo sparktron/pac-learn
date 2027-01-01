@@ -2905,3 +2905,58 @@ move than the 50k choice under the 100k network.
 |59|98→1|15363|0.57→0.97|−0.565→−0.900|3.82|
 |71|94→0|14572|0.49→0.88|−0.491→−0.897|5.02|
 |89|6→4|20776|1.92→2.00|−0.615→−1.046|2.60|
+
+## 2027-01-01 — Initial weights, stalls and neural consistency
+
+[Models, commands and controls](experiments/motion-consistency/README.md).
+Strict closed Classic, two ghosts, 250k training steps, same streams and
+hyperparameters as the December 31 slower network unless varied below.
+No action filters. First 200 games from 153000000 for development. Entries
+are clears. EMA averages parameters only for scoring. All arms other than
+the neutral start retained random initial output weights.
+
+|Member|Linear|Previous neural|EMA|Discount .95|Neutral|
+|---|---:|---:|---:|---:|---:|
+|31|77|97|93|74|73|
+|43|79|80|80|87|94|
+|59|82|83|72|87|71|
+|71|82|42|35|32|82|
+|89|79|85|68|98|85|
+|Total|399|387|348|378|405|
+|Captures|601|611|652|622|595|
+|Timeouts|0|2|0|0|0|
+
+Against previous neural, mean paired changes in points with 95% intervals
+were −3.90 [−6.90, −0.90] for EMA, −0.90 [−5.70, 3.80] for the shorter
+horizon and +1.80 [−1.90, 5.60] for neutral. Seed 71 lost 65 boards and
+gained 25 against linear under the old neural policy. At the first different
+move the neural policy reversed in a corridor on 4 losses and 1 gain,
+and at a junction on 19 losses and 7 gains. Other seeds combined had corridor
+reversals on 22 of 152 losses and 48 of 180 gains. Full replay for seed 71
+showed 10,118 corridor reversals and 7,211 junction reversals against 1,846
+and 57 for linear. Stalled decisions fell from 18,478 to 1,283 under neutral.
+
+|Initialization exchange partner|71 using partner|Partner using 71|
+|---|---:|---:|
+|31|87|69|
+|43|86|12|
+|59|87|81|
+|89|92|76|
+
+Frozen confirmation on 721000000 through 721000499, 500 shared games.
+The same training members were retained. Only the neutral candidate advanced.
+
+|Member|Previous neural|Neutral|Linear|Neutral gained/lost vs previous|
+|---|---:|---:|---:|---|
+|31|211|178|200|85/118|
+|43|194|239|198|108/63|
+|59|203|189|201|97/111|
+|71|109|212|189|155/52|
+|89|196|231|189|129/94|
+|Total|913|1049|977|574/438|
+|Captures|1585|1451|1523| |
+|Timeouts|2|0|0| |
+
+Neutral gained 5.44 points [3.00, 7.88] against previous neural and
+2.88 [−1.44, 7.12] against linear. Intervals resample entire game
+clusters 20,000 times with RNG seed 0x15300000, conditional on five members.

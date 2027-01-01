@@ -49,3 +49,27 @@ test('a fourfold rate reduction scales the first Adam update with a fixed batch'
     expect(slow.weights[i] - start[i]).toBeCloseTo((value - start[i]) / 4, 12);
   });
 });
+
+test('a shorter discount changes only the future term', () => {
+  const net = new MotionNetwork(71);
+  net.weights.fill(0);
+  net.weights[net.weights.length - 1] = 2;
+  net.sync();
+  const input = new Float32Array(15);
+  const batch = [{ input, reward: 100, next: [input] }];
+  expect(() => net.train(batch, undefined, NaN)).toThrow(/discount/);
+  expect(net.train(batch, undefined, 0.95)).toBeCloseTo((2 - 1 - 0.95 * 2) ** 2);
+});
+
+test('neutral initialization keeps hidden diversity and gives all moves identical initial scores', () => {
+  const net = new MotionNetwork(71);
+  const old = new MotionNetwork(71, false);
+  const boundary = networkConfig.inputs * networkConfig.hidden;
+  expect(net.weights.slice(0, boundary)).toEqual(old.weights.slice(0, boundary));
+  expect(net.weights.slice(boundary).every(x => x === 0)).toBe(true);
+  const input = new Float32Array(15).fill(1);
+  expect(net.score(input)).toBe(0);
+  expect(old.score(input)).not.toBe(0);
+  expect(net.train([{ input, reward: 100, next: [input] }])).toBe(1);
+  expect(net.score(input)).toBeGreaterThan(0);
+});
