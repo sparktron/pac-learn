@@ -32,9 +32,11 @@ export class MotionNetwork {
   private v = new Float64Array(SIZE);
   private updates = 0;
 
-  constructor(seed: number) {
+  // Equal initial scores raised the worst member from 21.8% to 35.6%
+  // on the 500-game confirmation panel. Keep random hidden units.
+  constructor(seed: number, zeroOutput = true) {
     const rng = new SeededRng(seed ^ 0x12345);
-    for (let i = 0; i < SIZE - 1; i++) {
+    for (let i = 0; i < (zeroOutput ? OUTPUT : SIZE - 1); i++) {
       this.weights[i] = (2 * rng.next() - 1) * Math.sqrt(6 / (i < OUTPUT ? INPUT : WIDTH));
     }
     this.sync();
@@ -75,7 +77,8 @@ export class MotionNetwork {
     return ties.length === 1 ? ties[0] : ties[rng.int(ties.length)];
   }
 
-  train(batch: Experience[], rate: number = networkConfig.rate) {
+  train(batch: Experience[], rate: number = networkConfig.rate, gamma: number = networkConfig.gamma) {
+    if (!(gamma >= 0 && gamma <= 1)) throw new Error('Invalid discount');
     if (!(rate > 0 && Number.isFinite(rate))) throw new Error('Invalid Adam rate');
     if (!batch.length) throw new Error('Empty batch');
     const g = this.gradient;
@@ -85,7 +88,7 @@ export class MotionNetwork {
       let future = next.length ? -Infinity : 0;
       for (const x of next) future = Math.max(future, this.forward(x, this.target));
       // Online forward last so the hidden activations belong to the sampled move.
-      const delta = this.score(input) - (networkConfig.rewardScale * reward + networkConfig.gamma * future);
+      const delta = this.score(input) - (networkConfig.rewardScale * reward + gamma * future);
       squared += delta * delta;
       g[SIZE - 1] += delta;
       for (let i = 0; i < WIDTH; i++) {

@@ -3,8 +3,9 @@ import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const MEMBERS = [31, 43, 59, 71, 89];
-const START = 153000000;
-const GAMES = 200;
+const confirmation = process.argv[4] === '--confirmation';
+const START = confirmation ? 721000000 : 153000000;
+const GAMES = confirmation ? 500 : 200;
 const REPLICATES = 20_000;
 const OUTCOMES = ['clear', 'capture', 'timeout'];
 
@@ -24,7 +25,7 @@ async function readRows(filename) {
     if (!row.fingerprint || typeof row.fingerprint !== 'string') fail('missing maze fingerprint');
     if (!MEMBERS.includes(row.member)) fail('invalid member');
     if (!Number.isInteger(row.seed) || row.seed < START || row.seed >= START + GAMES) {
-      fail('seed outside 153000000..153000199');
+      fail(`seed outside ${START}..${START + GAMES - 1}`);
     }
     if (!OUTCOMES.includes(row.outcome)) fail('outcome must be clear, capture, or timeout');
     for (const field of ['steps', 'left']) {
@@ -59,8 +60,8 @@ function randomGenerator() {
 
 async function main() {
   const filenames = process.argv.slice(2);
-  if (filenames.length !== 2) throw new Error('Usage: node scripts/compare-stability.mjs FIRST.jsonl SECOND.jsonl');
-  const [first, second] = await Promise.all(filenames.map(readRows));
+  if (filenames.length !== (confirmation ? 3 : 2)) throw new Error('Usage: node scripts/compare-stability.mjs FIRST.jsonl SECOND.jsonl [--confirmation]');
+  const [first, second] = await Promise.all(filenames.slice(0, 2).map(readRows));
   const fingerprints = new Set([...first.values(), ...second.values()].map(row => row.fingerprint));
   if (fingerprints.size !== 1) throw new Error('Cannot pair different maze fingerprints');
   const groups = MEMBERS.map((member) => {

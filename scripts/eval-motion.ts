@@ -1,4 +1,4 @@
-// vite-node scripts/eval-motion.ts -- A_DIR MOTION_DIR [firstSeed] [games]
+// vite-node scripts/eval-motion.ts -- A_DIR MOTION_DIR [firstSeed] [games] [member,member,...]
 // Use - for A_DIR to evaluate motion alone.
 // A_DIR/A-31 and MOTION_DIR/motion-31 etc. contain policy-latest.json.
 import { readFileSync } from 'node:fs';
@@ -10,15 +10,20 @@ import { mazeFingerprint } from '../src/mazes/mazes';
 import { buildLinearAgent } from '../src/rl/policySchema';
 import { sha256 } from './lib/provenance';
 
-const [base, candidate, start = '153000000', count = '200'] = process.argv.slice(2);
+const [base, candidate, start = '153000000', count = '200', membersArg = '31,43,59,71,89'] = process.argv.slice(2);
 const first = Number(start);
 const games = Number(count);
 if (!candidate || !Number.isSafeInteger(first) || !Number.isSafeInteger(games) || games <= 0) {
-  throw new Error('Expected A_DIR MOTION_DIR [firstSeed] [games]');
+  throw new Error('Expected A_DIR MOTION_DIR [firstSeed] [games] [member,member,...]');
 }
+const members = membersArg.split(',').map(Number);
+if (!/^\d+(,\d+)*$/.test(membersArg) || new Set(members).size !== members.length) {
+  throw new Error('Expected distinct comma-separated training seeds');
+}
+assertClean(checkGameSeeds(members, 'training seeds'), 'eval-motion');
 // The generator reads a seed as 32 bits, so larger labels would replay other games.
 assertClean(checkGameSeeds([first, first + games - 1], 'game seeds'), 'eval-motion');
-for (const member of [31, 43, 59, 71, 89]) {
+for (const member of members) {
   for (const arm of base === '-' ? ['motion'] : ['A', 'motion', 'fixed']) {
     if (arm === 'fixed' && member !== 31) continue;
     const motion = arm === 'motion';

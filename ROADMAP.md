@@ -1,5 +1,14 @@
 # Development Roadmap — Training Quality
 
+## 2027-01-01 — Neural initialization validation
+
+[Independent validation](experiments/motion-validation/README.md) on ten
+fresh training seeds found 37.88% clears for neutral output, 43.46% for
+random output, and 39.34% for linear motion. Neutral missed both
+preregistered gates. Keep production unchanged and keep random initialization
+as the neural reference. Investigate the severe neutral failure on seed 109
+and require a new seed panel for any proposed stability fix.
+
 ## 2026-12-31 — Trace lost games under the lower neural rate
 
 [Matched closed-board runs](experiments/neural-stability/README.md) raised

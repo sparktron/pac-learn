@@ -5576,3 +5576,73 @@ seed and aggregate because a majority of positive seeds can hide large losses.
 Typecheck, lint and build passed. Of 516 tests, 515 passed together. The
 negative TD-clip input test hit its 20-second timeout and passed in isolation.
 Changing one maze fingerprint in a scratch copy blocked the paired comparison.
+
+## 2027-01-01 — Equal initial move values and consistency across training seeds
+
+**Setup.** Based on 2dfa95d, Node 22.23.5, five CPU processes (four paired
+workers for exchanges). The training settings and [outcome tables](test_history.md)
+use the closed maze and fixed 250k endpoint. Local evidence in
+bench-out/consistency-1798827803 includes protocol, div-*.jsonl, stats.py,
+training patches, and short, swap, zero, confirm and verify subdirectories.
+Follow-up hypotheses were recorded separately after each negative result.
+
+**Observed.** The proposed majority of first divergences on seed 71 losses
+being corridor reversals failed (4/65). All replayed results, lengths and
+remaining pellets matched both controls. Seed 71 alone produced 18,478
+of 21,331 stalled decisions. EMA with a half-life of 1,000 optimizer updates
+reproduced all five underlying checkpoints exactly but reduced clears. A
+discount of 0.95 also missed both the mean and worst-seed improvement gates.
+
+Exchanging the starting weights alone improved seed 71 in all four pairings,
+but only two partners lost at least 20 clears in return, below the required
+three. Starting with equal action scores and random hidden units raised
+development clears from 387 to 405. This missed the two-point and four-member
+gates despite a stronger worst member. A separate follow-up on 500 disjoint
+boards met its directional, worst-member, capture and timeout criteria.
+Worst clear rate rose from 21.8% to 35.6%. Three members improved and two
+declined. The five new checkpoints and development outcomes reproduced
+exactly, as did the seed 71 previous checkpoint and neutral confirmation rows.
+Typecheck, lint, build and all 530 tests passed.
+
+**Interpretation and decision.** Initial weights interact with the training
+stream. The change also alters tie frequency and thus subsequent random draws.
+These data do not identify a single causal weight or establish superiority over
+linear play. Use neutral starts in the experimental motion network, retain
+--random-output to reproduce the control and leave the GUI and linear bench
+unchanged. Test new training seeds before claiming broad consistency.
+
+## 2027-01-01 — Neutral initialization failed independent validation
+
+**Context and hypothesis.** Neutral neural output had gained 5.44 points
+against random output on new games with the original five training seeds.
+We preregistered a gain of at least 2 points with a paired 95% lower bound
+above zero on ten fresh training seeds and 500 new frozen games per seed.
+Superiority over linear motion used the same gate as a secondary comparison.
+
+**Change and validation.** Added explicit frozen game panels to the neural
+runner and selectable training members to the linear evaluator.
+[Protocol, commands, and archived game rows](experiments/motion-validation/README.md)
+cover three 250k-step arms on strict Classic with all legal moves and no
+scripted escape planning. The analyzer verified the same maze fingerprint,
+complete paired panels and one distinct checkpoint per member and arm.
+Resampling independently over training seeds and game seeds accounted for
+variation along both axes. All 530 tests passed, along with typecheck, lint,
+production build, and diff checks.
+
+**Observed.** Neutral won 1,894/5,000, random 2,173/5,000, and linear
+1,967/5,000. The neutral differences were −5.58 points [−14.38, +1.70]
+against random and −1.46 [−10.16, +5.74] against linear. The neutral
+worst member cleared 5.2%, versus the random worst of 34.6% and the
+linear worst of 36.2%. Seed 109 accounted for all five neutral timeouts.
+Neutral improved on two seeds versus random. The historical result and
+the new result are recorded separately.
+
+**Interpretation and decision.** The reversal suggests that the original
+five seeds overstated the consistency of the neutral benefit. The interval
+includes zero, and its upper bound falls short of the preregistered
+2-point gain. The one severe failure does not explain the whole reversal:
+without its pair, the remaining nine neutral runs average 2.0 points
+below random. Keep random as the neural reference and leave production
+unchanged. A future stability claim needs fresh training seeds as well as
+fresh boards. The frozen games primarily measure behavior of a trained
+policy, while the new seeds can expose failures in the training recipe.
