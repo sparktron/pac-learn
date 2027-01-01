@@ -2869,3 +2869,39 @@ CLOSED_SCRIPT=overnight-bench node node_modules/vite-node/dist/cli.mjs bench-out
   seed=31 trainingSteps=250000 evalEvery=0 snapshotEvery=0 outDir=bench-out/closed-185/run/31
 bench-out/closed-185/eval.sh retrained 31 0   # arm, training seed, 250-game shard 0-19
 ```
+
+## 2026-12-31 — Matched junctions and neural learning rate on closed Classic
+
+[Final checkpoints and commands](experiments/neural-stability/README.md).
+Fresh training on the closed board, strict v2, two Classic ghosts, all legal
+actions, no escape search. Seeds 31/43/59/71/89, 250k steps each. Same settings
+as Dec 30 with only Adam rate varied between networks. Same 200 open development
+games from 153000000. Final results are clears/captures/timeouts.
+
+| Seed | Original .001 | Reduced .00025 | Linear motion | Reduced gained/lost vs linear |
+|---|---|---|---|---|
+|31|0/188/12|97/103/0|77/123/0|56/36|
+|43|0/194/6|80/120/0|79/121/0|45/44|
+|59|0/192/8|83/117/0|82/118/0|43/42|
+|71|2/190/8|42/156/2|82/118/0|25/65|
+|89|86/114/0|85/115/0|79/121/0|36/30|
+|Total|88/878/34|387/611/2|399/601/0|205/217|
+
+Paired 95% percentile intervals with 20,000 game-cluster draws, conditional on these
+members. Reduced vs original +29.90 points [26.20, 33.60] with 341 gains and 42
+losses. Reduced vs linear −1.20 [−7.50, 5.20]. Final on-policy reversals fell
+from 78,645/411,191 to 30,668/356,654 and decisions at least 32 steps since
+pellet collection fell from 89,256 to 21,331.
+
+Original rate. Independent greedy clears at 50k and 100k, followed by statistics
+from the same junction visits on the 50k trajectory. Margin is mean Q(reverse)
+minus best non-reverse Q in network units. Displaced means a strictly better
+move than the 50k choice under the 100k network.
+
+|Seed|Clears 50k→100k|Visits|Strict reverse % 50k→100k|Mean margin 50k→100k|Displaced %|
+|---|---|---:|---|---|---:|
+|31|57→1|14826|1.17→1.44|−0.873→−1.271|6.80|
+|43|23→7|23580|0.99→1.41|−0.525→−0.841|2.55|
+|59|98→1|15363|0.57→0.97|−0.565→−0.900|3.82|
+|71|94→0|14572|0.49→0.88|−0.491→−0.897|5.02|
+|89|6→4|20776|1.92→2.00|−0.615→−1.046|2.60|

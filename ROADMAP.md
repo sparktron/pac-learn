@@ -1,5 +1,13 @@
 # Development Roadmap — Training Quality
 
+## 2026-12-31 — Trace lost games under the lower neural rate
+
+[Matched closed-board runs](experiments/neural-stability/README.md) raised
+neural clears from 8.8% to 38.7%. Linear motion still cleared 39.9%. Next
+trace the first divergent moves on seed 71's 65 losses and 25 gains against
+linear, then test the explanation on the other seeds. Separate corridor
+oscillation from junction choice. Reserve new games for confirmation.
+
 ## 2026-12-31 — Diagnose neural policy instability
 
 [Checkpoint replays](test_history.md#2026-12-31--neural-motion-checkpoint-replay)

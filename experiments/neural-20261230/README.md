@@ -20,7 +20,8 @@ for seed in 31 43 59 71 89; do
 done
 ```
 
-Omit the final JSON argument to train from scratch. Every 50,000 steps the
+Omit the final JSON argument to train from scratch at the new 0.00025 rate.
+Pass `--original-rate` in its place for the original 0.001 rate on the current board. Every 50,000 steps the
 trainer saves inference weights and automatically scores the final checkpoint.
 To score an intermediate checkpoint, pass its path as the third argument.
 Append `--diagnostics` to also write `diagnostics.jsonl` with per-game counts
