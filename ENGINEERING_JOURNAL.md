@@ -5610,3 +5610,39 @@ These data do not identify a single causal weight or establish superiority over
 linear play. Use neutral starts in the experimental motion network, retain
 --random-output to reproduce the control and leave the GUI and linear bench
 unchanged. Test new training seeds before claiming broad consistency.
+
+## 2027-01-01 — Neutral initialization failed independent validation
+
+**Context and hypothesis.** Neutral neural output had gained 5.44 points
+against random output on new games with the original five training seeds.
+We preregistered a gain of at least 2 points with a paired 95% lower bound
+above zero on ten fresh training seeds and 500 new frozen games per seed.
+Superiority over linear motion used the same gate as a secondary comparison.
+
+**Change and validation.** Added explicit frozen game panels to the neural
+runner and selectable training members to the linear evaluator.
+[Protocol, commands, and archived game rows](experiments/motion-validation/README.md)
+cover three 250k-step arms on strict Classic with all legal moves and no
+scripted escape planning. The analyzer verified the same maze fingerprint,
+complete paired panels and one distinct checkpoint per member and arm.
+Resampling independently over training seeds and game seeds accounted for
+variation along both axes. All 530 tests passed, along with typecheck, lint,
+production build, and diff checks.
+
+**Observed.** Neutral won 1,894/5,000, random 2,173/5,000, and linear
+1,967/5,000. The neutral differences were −5.58 points [−14.38, +1.70]
+against random and −1.46 [−10.16, +5.74] against linear. The neutral
+worst member cleared 5.2%, versus the random worst of 34.6% and the
+linear worst of 36.2%. Seed 109 accounted for all five neutral timeouts.
+Neutral improved on two seeds versus random. The historical result and
+the new result are recorded separately.
+
+**Interpretation and decision.** The reversal suggests that the original
+five seeds overstated the consistency of the neutral benefit. The interval
+includes zero, and its upper bound falls short of the preregistered
+2-point gain. The one severe failure does not explain the whole reversal:
+without its pair, the remaining nine neutral runs average 2.0 points
+below random. Keep random as the neural reference and leave production
+unchanged. A future stability claim needs fresh training seeds as well as
+fresh boards. The frozen games primarily measure behavior of a trained
+policy, while the new seeds can expose failures in the training recipe.

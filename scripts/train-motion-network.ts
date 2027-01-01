@@ -1,6 +1,7 @@
-// vite-node scripts/train-motion-network.ts -- OUTPUT_DIR SEED [--random-output | --original-rate | --ema | --short-horizon | --init=SEED | FROZEN_CHECKPOINT [--diagnostics | --confirmation]]
+// vite-node scripts/train-motion-network.ts -- OUTPUT_DIR SEED [TRAINING_MODE | FROZEN_CHECKPOINT [--diagnostics | --confirmation | --panel=FIRST,COUNT]]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { assertClean, checkGameSeeds } from '../src/bench/integrity';
 import { SeededRng } from '../src/engine/prng';
 import { reverseAction, type Action } from '../src/engine/types';
 import { PacmanEnvironment } from '../src/env/environment';
@@ -24,11 +25,16 @@ const member = Number(memberArg);
 // All non-default training arms reproduce the random-output baseline.
 const zeroOutput = mode === undefined;
 const confirmation = diagnosticArg === '--confirmation';
-const diagnostics = !checkpoint || confirmation || diagnosticArg === '--diagnostics';
+const panel = /^--panel=(\d+),(\d+)$/.exec(diagnosticArg ?? '');
+const diagnostics = !checkpoint || confirmation || panel !== null || diagnosticArg === '--diagnostics';
 if (!root || !Number.isSafeInteger(member) || extraArgs.length || checkpoint?.startsWith('--')
   || (diagnosticArg && (!diagnostics || !checkpoint))) {
-  throw new Error('Expected OUTPUT_DIR SEED [--random-output | --original-rate | --ema | --short-horizon | --init=SEED | FROZEN_CHECKPOINT [--diagnostics | --confirmation]]');
+  throw new Error('Expected OUTPUT_DIR SEED [--random-output | --original-rate | --ema | --short-horizon | --init=SEED | FROZEN_CHECKPOINT [--diagnostics | --confirmation | --panel=FIRST,COUNT]]');
 }
+const start = panel ? Number(panel[1]) : confirmation ? 721000000 : 153000000;
+const count = panel ? Number(panel[2]) : confirmation ? 500 : 200;
+if (!Number.isSafeInteger(count) || count <= 0) throw new Error('Expected a positive panel size');
+assertClean(checkGameSeeds([start, start + count - 1], 'game seeds'), 'train-motion-network');
 const dir = join(root, 'neural-' + member);
 mkdirSync(dir);
 const steps = 250000;
@@ -104,8 +110,6 @@ const fingerprint = mazeFingerprint(test.params.mazeId);
 if (config.mazeFingerprint && config.mazeFingerprint !== fingerprint) throw new Error('Checkpoint maze differs');
 const rows = [];
 const diagnosticRows = [];
-const start = confirmation ? 721000000 : 153000000;
-const count = confirmation ? 500 : 200;
 for (let seed = start; seed < start + count; seed++) {
   const rng = new SeededRng(seed ^ 0xe0a1);
   let state = test.reset(seed);

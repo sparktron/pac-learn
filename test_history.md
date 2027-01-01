@@ -2960,3 +2960,23 @@ The same training members were retained. Only the neutral candidate advanced.
 Neutral gained 5.44 points [3.00, 7.88] against previous neural and
 2.88 [−1.44, 7.12] against linear. Intervals resample entire game
 clusters 20,000 times with RNG seed 0x15300000, conditional on five members.
+
+## 2027-01-01 — Independent neural initialization validation
+
+500 frozen full boards per training seed and arm, starting at game seed
+836000000. Counts are clears / captures / timeouts.
+[Protocol and per-game archive](experiments/motion-validation/README.md).
+
+| Training seed | Neutral neural | Random neural | Linear motion |
+| ---: | ---: | ---: | ---: |
+| 103 | 191 / 309 / 0 | 216 / 284 / 0 | 204 / 296 / 0 |
+| 107 | 232 / 268 / 0 | 248 / 252 / 0 | 201 / 299 / 0 |
+| 109 | 26 / 469 / 5 | 215 / 285 / 0 | 190 / 310 / 0 |
+| 113 | 209 / 291 / 0 | 230 / 270 / 0 | 181 / 319 / 0 |
+| 127 | 191 / 309 / 0 | 203 / 297 / 0 | 207 / 293 / 0 |
+| 131 | 241 / 259 / 0 | 190 / 310 / 0 | 194 / 306 / 0 |
+| 137 | 178 / 322 / 0 | 207 / 293 / 0 | 201 / 299 / 0 |
+| 139 | 192 / 308 / 0 | 225 / 275 / 0 | 197 / 303 / 0 |
+| 149 | 219 / 281 / 0 | 266 / 234 / 0 | 191 / 309 / 0 |
+| 151 | 215 / 285 / 0 | 173 / 327 / 0 | 201 / 299 / 0 |
+| Total | 1894 / 3101 / 5 | 2173 / 2827 / 0 | 1967 / 3033 / 0 |
