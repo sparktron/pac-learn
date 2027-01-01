@@ -35,3 +35,17 @@ test('learns a terminal reward and reloads unchanged scores across all legal mov
   expect(copy.greedy(moves, new SeededRng(5))).toBe(model.greedy(moves, new SeededRng(5)));
   expect(() => MotionNetwork.frozen([NaN])).toThrow();
 });
+
+test('a fourfold rate reduction scales the first Adam update with a fixed batch', () => {
+  const original = new MotionNetwork(43);
+  const slow = new MotionNetwork(43);
+  const start = original.weights.slice();
+  const input = new Float32Array(15).fill(0.5);
+  const batch = [{ input, reward: -50, next: [input] }];
+  expect(() => slow.train(batch, 0)).toThrow('Invalid Adam rate');
+  expect(slow.train(batch)).toBe(original.train(batch, 0.001));
+  expect(slow.weights).not.toEqual(start);
+  original.weights.forEach((value, i) => {
+    expect(slow.weights[i] - start[i]).toBeCloseTo((value - start[i]) / 4, 12);
+  });
+});

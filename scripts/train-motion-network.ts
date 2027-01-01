@@ -1,17 +1,21 @@
-// vite-node scripts/train-motion-network.ts -- OUTPUT_DIR SEED [FROZEN_CHECKPOINT [--diagnostics]]
+// vite-node scripts/train-motion-network.ts -- OUTPUT_DIR SEED [--original-rate | FROZEN_CHECKPOINT [--diagnostics]]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SeededRng } from '../src/engine/prng';
 import { reverseAction, type Action } from '../src/engine/types';
 import { PacmanEnvironment } from '../src/env/environment';
 import { encodeMoves, MotionNetwork, networkConfig as cfg, type Experience } from '../src/rl/motionNetwork';
+import { mazeFingerprint } from '../src/mazes/mazes';
 import { sha256 } from './lib/provenance';
 
-const [root, memberArg, checkpoint, diagnosticArg, ...extraArgs] = process.argv.slice(2);
+const [root, memberArg, mode, diagnosticArg, ...extraArgs] = process.argv.slice(2);
+const checkpoint = mode === '--original-rate' ? undefined : mode;
+const rate = mode === '--original-rate' ? 0.001 : cfg.rate;
 const member = Number(memberArg);
-const diagnostics = diagnosticArg === '--diagnostics';
-if (!root || !Number.isSafeInteger(member) || extraArgs.length || (diagnosticArg && !diagnostics)) {
-  throw new Error('Expected OUTPUT_DIR SEED [FROZEN_CHECKPOINT [--diagnostics]]');
+const diagnostics = !checkpoint || diagnosticArg === '--diagnostics';
+if (!root || !Number.isSafeInteger(member) || extraArgs.length || checkpoint?.startsWith('--')
+  || (diagnosticArg && (diagnosticArg !== '--diagnostics' || !checkpoint))) {
+  throw new Error('Expected OUTPUT_DIR SEED [--original-rate | FROZEN_CHECKPOINT [--diagnostics]]');
 }
 const dir = join(root, 'neural-' + member);
 mkdirSync(dir);
@@ -29,7 +33,7 @@ if (!checkpoint) {
   let legal = env.getLegalActionIndices();
   let moves = encodeMoves(obs, legal);
   let games = 0, wins = 0, random = 0, single = 0, requested = 0, loss = 0, updates = 0;
-  const config = { ...cfg, member, steps, epsilon: [0.30, 0.07], floor: 0.05, params: env.params };
+  const config = { ...cfg, rate, mazeFingerprint: mazeFingerprint(env.params.mazeId), member, steps, epsilon: [0.30, 0.07], floor: 0.05, params: env.params };
   writeFileSync(join(dir, 'config.json'), JSON.stringify(config, null, 2));
   for (let t = 0; t < steps; t++) {
     const eps = Math.max(config.floor, config.epsilon[0] * (config.epsilon[1] / config.epsilon[0]) ** (t / steps));
@@ -45,7 +49,7 @@ if (!checkpoint) {
     if (t + 1 >= cfg.warmup && (t + 1) % cfg.updateEvery === 0) {
       const batch = [];
       for (let b = 0; b < cfg.batch; b++) batch.push(replay[sampling.int(replay.length)]);
-      loss += net.train(batch);
+      loss += net.train(batch, rate);
       updates++;
     }
     if ((t + 1) % cfg.targetEvery === 0) net.sync();
@@ -77,6 +81,8 @@ const frozen = MotionNetwork.frozen(weights);
 const hash = sha256(raw);
 const test = new PacmanEnvironment();
 test.setParams(config.params);
+const fingerprint = mazeFingerprint(test.params.mazeId);
+if (config.mazeFingerprint && config.mazeFingerprint !== fingerprint) throw new Error('Checkpoint maze differs');
 const rows = [];
 const diagnosticRows = [];
 for (let seed = 153000000; seed < 153000200; seed++) {
@@ -96,7 +102,7 @@ for (let seed = 153000000; seed < 153000200; seed++) {
     }
     const result = test.step(action);
     if (result.done) {
-      rows.push({ arm: 'neural', member, hash, seed, outcome: result.outcome,
+      rows.push({ arm: 'neural', member, hash, seed, ...(config.mazeFingerprint ? { fingerprint } : {}), outcome: result.outcome,
         steps: result.info.step, left: result.info.pelletsLeft });
       if (diagnostics) {
         diagnosticRows.push({ member, hash, seed, checkpointStep: step,

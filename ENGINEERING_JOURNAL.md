@@ -5540,3 +5540,39 @@ controls on the closed board before comparing them with new neural results.
 
 **Lesson.** A fixed seed names the same game only on the same board. Record the maze
 fingerprint with every published score, not only with the policy.
+
+## 2026-12-31 — Lower Adam rate for the independent neural trainer
+
+**Hypotheses and setup.** Following the maze change, retrain all three controls.
+Expect strictly preferred reversals to increase from 50k to 100k on the same
+junctions in at least three original-rate seeds. Require a two-point final gain
+against both controls, fewer captures, at most half a point more timeouts and
+four improved training seeds to promote the neural player. Five CPU processes,
+Node 22.23.5, a3b9c3f plus the training patch. Local raw evidence under
+bench-out/stability-1798776724 includes protocol, training.patch, run.sh,
+original/junctions-*.jsonl, mid, slow, linear, diagnostics and report.py.
+See test_history.md and experiments/neural-stability for the durable record.
+
+**Observed.** Reversal preference increased in all five seeds but by under half
+a percentage point each. Mean margins became more negative. Clears fell from
+278 to 13. At 250k the slower optimizer cleared 387 games against 88 at the
+original rate and 399 for linear motion. The slow network won more games
+than linear in four seeds but dropped 40 clears in seed 71 alone. The new
+default reproduced the slower seed 31 weights and 200 frozen rows byte for byte.
+All 3,000 final outcomes were checked against their checkpoint hashes.
+
+**Interpretation.** The same-state shifts are too small to establish that
+junction reversals explain the collapse. Replay on one policy's paths also
+misses situations reached only by a later policy. The lower rate substantially
+improved this network, but a general advantage over linear motion remains
+unproven.
+
+**Decision and lesson.** Set Adam to 0.00025 in the experimental trainer.
+Keep --original-rate for replication. The GUI and overnight linear learner
+do not use this optimizer. Keep the production policy. Inspect the first
+divergence on the lost games before changing rewards. Report both the worst
+seed and aggregate because a majority of positive seeds can hide large losses.
+
+Typecheck, lint and build passed. Of 516 tests, 515 passed together. The
+negative TD-clip input test hit its 20-second timeout and passed in isolation.
+Changing one maze fingerprint in a scratch copy blocked the paired comparison.
