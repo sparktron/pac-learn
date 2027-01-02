@@ -5540,3 +5540,34 @@ controls on the closed board before comparing them with new neural results.
 
 **Lesson.** A fixed seed names the same game only on the same board. Record the maze
 fingerprint with every published score, not only with the policy.
+
+## 2027-01-01 — The neural result holds on the closed board
+
+**Context and hypothesis.** The neural networks had been replayed on the closed Classic
+board but the linear controls had not, so the two could not be compared. If the neural
+networks' deficit came from the old doorway, it should shrink on the closed board.
+
+**Change.** `eval-motion.ts` takes an optional `transfer` argument. Without it, policies
+trained on the open doorway are still refused. No policy was retrained.
+
+**Validation.** With the doorway reopened in memory, the merged code reproduced all 2,200
+linear and fixed rows and all 1,000 neural rows of the original runs byte for byte. The
+differences below therefore come from the board, not from the merge. Rows and the control
+script are in `bench-out/closed-motion-20270101` (table in `test_history.md`).
+
+**Result.** Clears out of 1,000: A 420 (345 before), linear motion 403 (341), neural 93
+(72). Neural is 32.7 points behind A (95% interval 26.3 to 39.3) and 31.0 behind linear
+motion. Linear motion is level with A (−1.7, −8.7 to 5.3). The score changes caused by the
+board are uncertain for the linear players, because each interval includes zero.
+
+**Surprise.** All five A policies cleared 84 of 200 games, so they add little evidence
+beyond one policy. The neural total is still mostly seed 31 (86 of 93).
+
+**Limits.** All policies learned on the open doorway; this measures old policies on the new
+board, not what training on it would give. These games were already used for development.
+
+**Decision.** The earlier conclusion stands: do not promote the neural network or the
+motion inputs, and keep the defaults.
+
+**Lesson.** Before reading a score change as an effect of the board, reproduce the old
+scores with the new code on the old board.

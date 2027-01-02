@@ -7,7 +7,8 @@ games. Keep all seeds together when reporting performance.
 
 That score is from the board used before the Classic ghost-house doorway was
 closed. The commands below now play the closed board, where the same checkpoints
-clear 93/1,000 of those games. Do not compare the two scores.
+clear 93/1,000 of those games. On the same closed board the linear controls clear
+420 (A) and 403 (motion) of 1,000. Compare scores only within one board.
 
 Replay the frozen networks from the repository root using Node 22 and installed
 dependencies. Choose an empty output directory for every run.
@@ -33,6 +34,7 @@ of the original reward. Actions are all legal moves. The pellet direction
 still uses the standard nearest-pellet search. There is no escape simulation.
 
 For paired analysis, generate the baseline file with
-`scripts/eval-motion.ts -- A_DIR MOTION_DIR` via vite-node, redirecting stdout
-to baseline.jsonl. The training flags and seed lists are in test_history.md.
+`scripts/eval-motion.ts -- A_DIR MOTION_DIR 153000000 200 transfer` via vite-node,
+redirecting stdout to baseline.jsonl. `transfer` admits policies trained before the
+doorway was closed. The training flags and seed lists are in test_history.md.
 Run `node scripts/compare-motion.mjs baseline.jsonl "$out"/neural-*/rows.jsonl`.

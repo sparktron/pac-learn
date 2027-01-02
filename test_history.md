@@ -2869,3 +2869,29 @@ CLOSED_SCRIPT=overnight-bench node node_modules/vite-node/dist/cli.mjs bench-out
   seed=31 trainingSteps=250000 evalEvery=0 snapshotEvery=0 outDir=bench-out/closed-185/run/31
 bench-out/closed-185/eval.sh retrained 31 0   # arm, training seed, 250-game shard 0-19
 ```
+
+## 2027-01-01 — Motion and neural policies replayed on the closed Classic board
+
+Frozen policies trained on the open-doorway board, games 153000000–153000199, strict v2,
+two ghosts, no filter, Node 22.23.5, `a3b9c3f` plus the `transfer` option of
+`eval-motion.ts`. Counts are clears / captures / timeouts.
+
+| Player | Games | Open doorway | Closed doorway | Change in clears, points [95% interval] |
+|---|---:|---:|---:|---:|
+|A (linear)|1,000|345 / 655 / 0|420 / 580 / 0|+7.50 [−2.50, 17.50]|
+|Linear motion|1,000|341 / 659 / 0|403 / 597 / 0|+6.20 [−1.80, 14.00]|
+|Neural motion|1,000|72 / 887 / 41|93 / 878 / 29|+2.10 [0.10, 4.00]|
+|Fixed weights|200|68 / 132 / 0|85 / 115 / 0|+8.50 [−1.00, 18.00]|
+
+On the closed board, paired: neural −32.70 [−39.30, −26.30] vs A, −31.00 [−36.70, −25.60]
+vs motion and −33.20 [−39.70, −26.70] vs fixed; motion −1.70 [−8.70, 5.30] vs A and
+−2.20 [−9.40, 5.00] vs fixed. Intervals resample the 200 games and hold the five members
+fixed. All five A members scored 84/200.
+
+```bash
+O=bench-out/closed-motion-20270101; A=bench-out/natural-strict-1798601633/full
+node node_modules/vite-node/dist/cli.mjs scripts/eval-motion.ts -- \
+  $A bench-out/motion-1798662819/250000 153000000 200 transfer > $O/linear.jsonl
+# neural rows: the loop in experiments/neural-20261230/README.md with out=$O
+node scripts/compare-motion.mjs $O/linear.jsonl $O/neural-*/rows.jsonl
+```
