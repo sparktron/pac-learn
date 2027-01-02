@@ -153,7 +153,7 @@ describe('LinearQLearningAgent', () => {
     expect(a.act(obs({ nearestPelletDir: 1 }), [3, 1].map(toAction), boom, 'pellet')).toBe(1);
   });
 
-  // Regression guard for the 2026-07-28 finding. 9b0a880 pointed this agent at
+  // Regression guard for the 2026-07-28 finding. 6da23a9 pointed this agent at
   // the tabular 'pellet' default and cost 6.1 points of eval win rate (27.39%
   // → 21.33%, seed 7, 8 min) by turning its 1.7% exact-tie rate into
   // deterministic cycles. The option must stay honored — the two tests around

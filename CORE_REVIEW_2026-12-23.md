@@ -1,6 +1,6 @@
 # Pac-Learn | Game mechanics, learning and adaptive opponents
 
-23 December 2026 · Reviewed local master at `e7f8755` and the changes accompanying this report. Measurements below are local. **[Inference]** marks recommendations and interpretations. Model names refer to the coding agent for each task.
+23 December 2026 · Reviewed local master at `d05797d` and the changes accompanying this report. Measurements below are local. **[Inference]** marks recommendations and interpretations. Model names refer to the coding agent for each task.
 
 **[Inference] Keep the assisted player available. Develop Pac’s ability to rank every legal move before training a ghost.** The bundled weights died within 14 moves on every unfiltered Classic game I replayed. A different training recipe already clears 89.2% on the same 100 game seeds across five policies. That gives a ghost learner a much more useful opponent. The 89.2% player still uses graph search for inputs.
 
@@ -64,7 +64,7 @@ The five policies share game seeds. They do not supply 500 independent games. Hy
 | 6 | **No persistent ghost learner.** [Ghost AI](src/ghosts/ghostAi.ts) contains three scripted strategies. The visitation map resets every episode. | Add an opt-in shared ghost policy. Train against frozen Pac policies first. Beat Classic on capture rate on unused games against multiple Pac checkpoints. Track timeouts and verify disabled-mode parity. | GPT-6.3 Astra · high · 3–5 days |
 | 7 | **No continuous two-sided training or regression detection.** Today only Pac receives learning updates. | Alternate frozen-opponent training blocks, archive checkpoints and run the evaluation matrix below. Demonstrate retention, reproducible resume and adaptation on both sides before exposing continuous mode. | GPT-6.3 Astra · xhigh · 3–5 days |
 
-**Existing work to use.** Local `feat/policy-schema` at `086e2a3` includes a schema reader, GUI/bench parity tests and training-state resume. `feat/observation-reuse` at `d525ea2` builds on it with decision reuse. Neither commit is on the reviewed master. I inspected their diffs and left both branches untouched. Reconcile overlapping import, CLI and environment changes before integration. Rerun parity, invalid-input and resume tests with the new validation. I did not run those branches’ test suites.
+**Existing work to use.** Local `feat/policy-schema` at `a9fc26a` includes a schema reader, GUI/bench parity tests and training-state resume. `feat/observation-reuse` at `9441200` builds on it with decision reuse. Neither commit is on the reviewed master. I inspected their diffs and left both branches untouched. Reconcile overlapping import, CLI and environment changes before integration. Rerun parity, invalid-input and resume tests with the new validation. I did not run those branches’ test suites.
 
 **Limits of the diagnosis.** Last-pellet precedence is a documented game rule. Its conflict with the stricter survival objective is a design decision. No capture among the 500 feature-assisted Classic outcomes occurred on a tick starting with an active timer of 1, despite 1,909 such decisions. The timer mismatch alone does not explain the losses. The planner key omits state, but I have no measured loss count from that omission.
 

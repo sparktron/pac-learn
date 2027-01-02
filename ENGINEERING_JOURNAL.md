@@ -459,7 +459,7 @@ and the same episode range (<160k), the soak scored 6.4 points lower on every
 seed: 21.82/20.56/20.50/21.62/21.16% versus 27.50/27.84/27.48/27.53/27.42%.
 Training was untouched — 10.54% training win rate versus 10.38% — which
 localized it to evaluation. The only code change between the two runs is
-9b0a880, the 2026-07-27 commit that made the linear agent honor the shared
+6da23a9, the 2026-07-27 commit that made the linear agent honor the shared
 `pellet` evaluation tie-break.
 
 **Change / experiment:** added `evalTieBreak=<random|visits|pellet>` to
@@ -468,13 +468,13 @@ localized it to evaluation. The only code change between the two runs is
 
 | tie-break | ckpts | mean eval WR | min | max | avgLen | train WR |
 |---|---:|---:|---:|---:|---:|---:|
-| `pellet` (post-9b0a880) | 195 | 21.33% | 1.5% | 27.0% | 396.0 | 10.28% |
-| `random` (pre-9b0a880) | 205 | **27.39%** | 3.5% | **37.0%** | 362.4 | 10.27% |
+| `pellet` (post-6da23a9) | 195 | 21.33% | 1.5% | 27.0% | 396.0 | 10.28% |
+| `random` (pre-6da23a9) | 205 | **27.39%** | 3.5% | **37.0%** | 362.4 | 10.27% |
 
 `random` reproduces the baseline (27.39 vs 27.50); `pellet` reproduces the
 soak (21.33 vs 21.31). Training win rates match to four decimals.
 
-**Mechanism.** 9b0a880 rested on the premise that continuous linear Q-values
+**Mechanism.** 6da23a9 rested on the premise that continuous linear Q-values
 effectively never tie. Measured on the converged soak policy, **1.7% of
 multi-action decisions are exact ties** (1.5% two-way, 0.2% three-way). This is
 structural, not incidental: of nine features, `features[0]` (bias) and
@@ -1274,7 +1274,7 @@ rule, its later checkpoint should choose better routes on full-board games.
 Changing only evaluation frequency should preserve the entire training trace.
 
 **Investigation.** Traced the browser controller and overnight runner at
-`1ed3daf`. Compared the tabular default and the promoted linear agent,
+`bb95ed6`. Compared the tabular default and the promoted linear agent,
 full-board and curriculum starts, two checkpoint intervals, and frozen
 2k/10k linear policies. Replayed failed games from their seeds, branching
 over every legal final action. The exact configurations, panel counts,
@@ -1384,7 +1384,7 @@ alongside full-board wins before changing a default.
 If captures result from earlier turns, changing a single move several ticks
 before capture should rescue more games than changing the last move.
 
-**Experiment and validation.** Used the November working tree on 1ed3daf,
+**Experiment and validation.** Used the November working tree on bb95ed6,
 the default classic two-ghost full-board linear preset, seeds 7/11/23/47/71,
 four budgets and four new paired panels. The exact arguments, counts and
 branch protocol are in the December 4 entry in test_history.md. Local
@@ -1431,7 +1431,7 @@ linear policy for up to eight steps. Seeded games 11000000–11000019 used the
 102958-step policy from bench-out/2026-12-04-plateau/102958/policy-latest.json.
 The command and defaults are in the script. Raw output is
 bench-out/2026-12-04-plateau/capture-training.json, which is gitignored.
-The checkout was dirty at 1ed3daf.
+The checkout was dirty at bb95ed6.
 
 **Result and validation.** Typecheck passed. The pilot collected 1,051 action
 examples including 86 captures and 490 examples from games the baseline won,
@@ -1462,7 +1462,7 @@ with the policy, output path, first seed, game count and stride 15.
 1,938,721 simulator steps. Validation produced 4,754 examples, 384 captures
 and 2,391 examples from wins, with 946,395 steps. Files capture-training-v2.json
 and capture-validation.json are under bench-out/2026-12-04-plateau/ and are
-gitignored. The checkout was dirty at 1ed3daf.
+gitignored. The checkout was dirty at bb95ed6.
 
 **Decision and lesson.** Train and compare the two predictors on these disjoint
 games. Control replay validates the unchanged path, while counterfactual
@@ -1481,7 +1481,7 @@ seeded shuffled order. Evaluate the fixed 0.5 threshold, Brier score and log
 loss on the separate 100-game validation set. No threshold tuning occurs in
 this screen. Full game evaluation remains necessary regardless of outcome.
 Data paths are capture-training-v2.json and capture-validation.json in
-bench-out/2026-12-04-plateau. The checkout is dirty at 1ed3daf.
+bench-out/2026-12-04-plateau. The checkout is dirty at bb95ed6.
 
 **Observed.** Ran OPENBLAS_NUM_THREADS=1 python3
 scripts/train-capture-predictor.py against the preregistered training and
@@ -1562,7 +1562,7 @@ control on four 50-game panels starting at 24000000, 25000000, 26000000 and
 27000000. Same game seeds pair all policies and variants. Report each panel,
 previous wins lost, overrides and simulator cost. These panels and development
 games are disjoint from model data. Treat this as a screen, not promotion.
-The checkout is based on 3c932a2 and is dirty with experiment code.
+The checkout is based on 3805eb7 and is dirty with experiment code.
 
 **Observed.** All five development selections chose 0.5, each winning 17/50
 with 12–13 overrides. On the four held-out panels, baseline wins for seeds
@@ -1608,7 +1608,7 @@ training dataset and evaluate distances on standardized nonconstant features.
 These distances are descriptive, sensitive to feature scaling and sampling,
 and do not establish a causal mechanism. Count duplicated game trajectories
 and report results for each policy as well as unique trajectories. The working
-tree is based on 3c932a2 with the uncommitted action-centered experiment.
+tree is based on 3805eb7 with the uncommitted action-centered experiment.
 
 **Correction to the previous entry.** The five rows' lost baseline wins sum
 to 26, not 28. The preregistration above repeated the incorrect total. The
@@ -1670,7 +1670,7 @@ rate. Evaluate 50 games in each panel starting 29000000, 30000000, 31000000,
 and 32000000. Share game seeds for paired comparisons, report per-panel wins,
 baseline wins lost and interventions. The baseline policies are the earlier
 five at 102,958 steps. No model or default will be promoted without clear,
-replicated whole-game improvement. Checkout based on 3c932a2 with uncommitted
+replicated whole-game improvement. Checkout based on 3805eb7 with uncommitted
 experiment and replay changes. NumPy 2.2.6, Node 24.16.0, single-threaded BLAS.
 
 **Observed.** Each immediate model saw 338–339 positive examples among
@@ -1721,7 +1721,7 @@ the action with the most surviving branches, then most pellets eaten, with
 baseline action winning exact ties. Compare complete games, previously won
 games lost, environment calls including prefix replay and wall time. Starting
 screen: policy seed 7, 50 games 33000000–33000049. Use the existing 102958-step
-policy and spatial model seed 7. The checkout is dirty on 3c932a2. This pilot
+policy and spatial model seed 7. The checkout is dirty on 3805eb7. This pilot
 is an explicitly small initial gate, not a claim about generalization. If it
 shows a gain, expand to five policies and unseen panels, compare equal-budget
 training and distill labels. If it fails, report the result and determine if a
@@ -3942,7 +3942,7 @@ other two used `wait … || true`. `run-sweep.sh` deletes a run's old
 floor didn't match the Node the evaluations ran on. Hypothesis: CI passes
 unchanged on Node 22, so the three can share one version source.
 
-**Change (`7007c19`).**
+**Change (`2801ea5`).**
 
 - `.github/workflows/ci.yml`: setup-node reads `node-version-file: .nvmrc`
   in place of `node-version: 20`.
@@ -3959,11 +3959,11 @@ unchanged on Node 22, so the three can share one version source.
 - Both JSON files parse, and a dry-run `npm install` on Node 22.23.5
   accepts the new floor.
 - Locally, the full suite and learning-smoke already pass on Node 22
-  (`faefbc1`).
-- CI run 49805447048 on `7007c19` is the first CI run on Node 22. It was
+  (`5b13777`).
+- CI run 49805447048 on `2801ea5` is the first CI run on Node 22. It was
   still running when this entry was written; its result goes in a later
-  correction if it fails. (Run 49805023590 on `4277ead` was cancelled by
-  the workflow's concurrency group when `7007c19` was pushed, not by a
+  correction if it fails. (Run 49805023590 on `16489d0` was cancelled by
+  the workflow's concurrency group when `2801ea5` was pushed, not by a
   failure.)
 
 **Decision.** `.nvmrc` is the single source for the Node version. CI and
@@ -3980,7 +3980,7 @@ Gate 1 feature learner should have an immediately surviving legal move.
 If strict escape filtering is harmless, previously winning games should
 rarely become timeouts.
 
-**Method.** At `28c8da4`, Node 22.23.5, added the offline diagnostic
+**Method.** At `b79c74f`, Node 22.23.5, added the offline diagnostic
 `scripts/review-escape-replay.ts`. Replayed 493 captures on 153M and all
 5,000 outcomes on 174M from `bench-out/indep/gate1`. Tested one-action
 substitutions on exact forks during the last 16 moves, then resumed the
@@ -4022,7 +4022,7 @@ checks change no valid archived result. They also reject each failure the
 review reproduced. A Gate 1 report rebuilt with them should match its
 archived text exactly.
 
-**Change.** On branch `feat/benchmark-integrity`, from `28c8da4`:
+**Change.** On branch `feat/benchmark-integrity`, from `b79c74f`:
 - `src/bench/integrity.ts` holds the shared checks. Game seeds must be
   integers in [0, 2^32−1], because `SeededRng` uses `seed >>> 0`. Rows must
   be non-empty, with no duplicates and only known outcomes. Arms must play
@@ -4340,7 +4340,7 @@ switch without changing the behavior of any existing file or bench flag.
   - each purpose draws candidates from its own set, and `none` means the legal
     moves.
 - 378 tests, tsc and lint pass.
-- Bench, 20k steps, 50 eval games, compared with the merged master (f6f6eea).
+- Bench, 20k steps, 50 eval games, compared with the merged master (969dff7).
   Weight hashes:
 
 | Run | Flags | Weights | Greedy wins |
@@ -4378,7 +4378,7 @@ tests.
 
 **Hypothesis.** Every default-size maze passing validation should let Pac reach each collectible. A transition retained across later steps, a planner branch and a rejected load should leave earlier state intact.
 
-**Evidence and changes.** On master `e7f8755`, flood-filling the actual Pac movement graph from spawn exposed three inaccessible pellets on #102 and eight on #104. Validation treated the pen as passable. Inserting it had cut passages. I shared pen detection with runtime, included wraps and opened the pen perimeter only where needed. The same default-size probe over seeds 1000–1999 found 181 affected boards before and zero after. All nine shipped boards cleared using the nearest-pellet direction without ghosts. Existing layouts #102 and #104 now require new baselines.
+**Evidence and changes.** On master `d05797d`, flood-filling the actual Pac movement graph from spawn exposed three inaccessible pellets on #102 and eight on #104. Validation treated the pen as passable. Inserting it had cut passages. I shared pen detection with runtime, included wraps and opened the pen perimeter only where needed. The same default-size probe over seeds 1000–1999 found 181 affected boards before and zero after. All nine shipped boards cleared using the nearest-pellet direction without ghosts. Existing layouts #102 and #104 now require new baselines.
 
 Seven new mechanics tests initially failed, including both tunnel axes, skipped stacked contact, moving observation coordinates and shared fork counters. Another five tests reproduced same-tick respawn capture, destructive import, pending return leakage, malformed linear n-step acceptance and mixed-policy merge. See `src/env/{environment,fork}.test.ts`, `src/mazes/mazes.test.ts` and the three affected learner and merge suites. I kept the documented last-pellet priority and replaced its empty-board test with an actual contested final move.
 
@@ -4404,7 +4404,7 @@ Seven new mechanics tests initially failed, including both tunnel axes, skipped 
 
 **Hypothesis.** An imported schema-8 policy should select the same moves in AI Watch and headless inference given the same board, action filter and tie stream. A maze change should require clearing a trained or imported policy before another maze ID can appear on its saved weights.
 
-**Change.** Reviewed `086e2a3` (schema reader, parity and exact resume) and `d525ea2` (decision reuse and its resume state). Brought the schema reader and selected GUI and evaluator changes into the current review worktree. The GUI validates before replacing the linear agent, selects its feature flags and action sets from the file, and starts a board with the saved maze and ghost count. A tabular import now selects its saved maze too. The maze selector requires confirmation to clear trained or imported weights. Changing algorithms invalidates a pending import. The fixed-environment planner and lookahead tools use the same metadata reader.
+**Change.** Reviewed `a9fc26a` (schema reader, parity and exact resume) and `9441200` (decision reuse and its resume state). Brought the schema reader and selected GUI and evaluator changes into the current review worktree. The GUI validates before replacing the linear agent, selects its feature flags and action sets from the file, and starts a board with the saved maze and ghost count. A tabular import now selects its saved maze too. The maze selector requires confirmation to clear trained or imported weights. Changing algorithms invalidates a pending import. The fixed-environment planner and lookahead tools use the same metadata reader.
 
 **Validation.** `src/App.test.tsx` compares every action in one seeded Classic game using a synthetic schema-8 policy and exercises the maze confirmation and pending-import paths. The first parity check exceeded Vitest's five-second limit because it rendered after every move. Batching the browser ticks retains the action-by-action comparison. In a separate headless replay, the saved Gate 1 F1 seed-31 checkpoint produced 93 clears and seven captures on seeds 153000000–153000099 with play filter `none`. All 100 rows matched the review log on seed, outcome, steps and pellets remaining. Replay JSON is at `/tmp/pac-phase1-schema8.json`. All 428 tests passed on Node 22.23.5.
 
@@ -4414,7 +4414,7 @@ Seven new mechanics tests initially failed, including both tunnel axes, skipped 
 
 **Hypothesis.** An altered maze or training input should cause a run-reuse refusal even when the run's seed and step count match. A checkpoint taken mid-episode should produce the same policy and deterministic logs as an uninterrupted run.
 
-**Change.** Integrated the training-state code from `feat/policy-schema` at `086e2a3` while preserving the review's input checks and mechanics fixes. Policies now carry their maze geometry and rules version. New run manifests bind the checkpoint hash to the resolved environment, features, requested and effective filters, clipping, hyperparameters, reward, opponent, evaluation settings, seed, limits, warm-start source and training code. The launcher passes the same flags to training and reuse preflight. Exact resume checks the fixed recipe before changing artifacts, then restores the current board, RNGs, n-step buffer, learner, counters and scheduled evaluations. It trims provisional stop-only evaluations and CSV rows past the snapshot. `transferPolicy=` explicitly starts a new run across geometry or rules versions.
+**Change.** Integrated the training-state code from `feat/policy-schema` at `a9fc26a` while preserving the review's input checks and mechanics fixes. Policies now carry their maze geometry and rules version. New run manifests bind the checkpoint hash to the resolved environment, features, requested and effective filters, clipping, hyperparameters, reward, opponent, evaluation settings, seed, limits, warm-start source and training code. The launcher passes the same flags to training and reuse preflight. Exact resume checks the fixed recipe before changing artifacts, then restores the current board, RNGs, n-step buffer, learner, counters and scheduled evaluations. It trims provisional stop-only evaluations and CSV rows past the snapshot. `transferPolicy=` explicitly starts a new run across geometry or rules versions.
 
 **Validation and artifacts.** A schema-8 linear run (Gate 1 F1 seed-31 source, training seed 43, four-step returns, all legal actions) stopped at 7,301 of 20,000 steps. All 14 weights, 199 episode rows except throughput, and 10 evaluation rows matched the uninterrupted run. The reuse check accepted that recipe and refused a clip change from 0 to 100. See `/tmp/pac-phase1-final.m5mdbO/`. A separate tabular run (seed 5, three-step returns) was killed at its 5,000-step snapshot. After adding a torn CSV row, it resumed to 7,000 and matched the uninterrupted table, environment state, RNG, counters, 135 episode rows except throughput, and evaluation rows. See `/tmp/pac-phase1-crash.9FNaSW/`. All 450 tests across 39 files, typecheck, lint, the production build and planner launcher syntax checks passed on Node 22.23.5. Vite retained the existing optional CNN chunk size warning.
 
@@ -4509,7 +4509,7 @@ over nine features with clip 0, under the same strict-v2 training recipe.
 A tie or decline would refute the screen hypothesis. Compare clip 100
 against clip 0 separately with the same 14 inputs.
 
-**Method.** Started from a clean detached copy of `e906fbe` and left the
+**Method.** Started from a clean detached copy of `4c47c23` and left the
 concurrent motion-feature edits in the main checkout outside this comparison.
 Used the December 29 step-based schedule, split episode RNG, five training
 seeds, two Classic ghosts and the 200-game development panel. The exact
@@ -4596,7 +4596,7 @@ worked.
 
 **Validation.**
 
-- Bench against an export of `e7f8755`, 20k steps, 50 eval games. Weights and
+- Bench against an export of `d05797d`, 20k steps, 50 eval games. Weights and
   non-timing summary fields were identical in all four pairs. Hashes are the
   first 8 hex digits of SHA-256 over the compact JSON weights, so they are not
   comparable with the hashes in the previous entry.
@@ -5507,7 +5507,7 @@ Re-recording them would make the test pass but discard what it proved.
 
 ## 2026-12-31 — Merging the independent motion work with the closed maze
 
-**Context and hypothesis.** PR 66 and `master` both grew from `e7f8755` and each built
+**Context and hypothesis.** PR 66 and `master` both grew from `d05797d` and each built
 separate action sets, policy schemas, run checks and exact resume. The merged code should
 train and play the default recipe exactly as `master` did, and keep the PR's stricter checks.
 
@@ -5548,7 +5548,7 @@ Expect strictly preferred reversals to increase from 50k to 100k on the same
 junctions in at least three original-rate seeds. Require a two-point final gain
 against both controls, fewer captures, at most half a point more timeouts and
 four improved training seeds to promote the neural player. Five CPU processes,
-Node 22.23.5, a3b9c3f plus the training patch. Local raw evidence under
+Node 22.23.5, 4d6f273 plus the training patch. Local raw evidence under
 bench-out/stability-1798776724 includes protocol, training.patch, run.sh,
 original/junctions-*.jsonl, mid, slow, linear, diagnostics and report.py.
 See test_history.md and experiments/neural-stability for the durable record.
@@ -5697,3 +5697,16 @@ Two commit references orphaned by a history rewrite now name the identical rewri
 
 **Lesson.** When a follow-up refutes a change, revert the default in the same commit.
 Recording the refutation does not undo the code.
+
+## 2027-01-02 — Correction: commit references after the history rewrite
+
+**Context.** The history rewrite gave every commit a new ID. The entry above corrected two
+references, but 84 more in the docs and code comments still named commits that are no longer
+on any branch.
+
+**Change.** Each now names the rewritten commit with the same files, author time, commit time
+and subject. Only the IDs changed in earlier entries; no result or conclusion was edited.
+
+**Validation.** Every old ID matched exactly one new commit, and a second pass found none left.
+
+**Lesson.** After rewriting history, search the files for old commit IDs as part of the same job.

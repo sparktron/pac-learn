@@ -270,7 +270,7 @@ export class LinearQLearningAgent {
    * Tie-break this agent should be evaluated with — `random`, unlike the
    * tabular agent's `pellet`.
    *
-   * 9b0a880 made this agent honor the shared `pellet` default on the reasoning
+   * 6da23a9 made this agent honor the shared `pellet` default on the reasoning
    * that ties were vanishingly rare. Under the v4 feature set they were not:
    * 1.7% of multi-action decisions on a converged policy were exact ties,
    * because `features[0]` (bias) and the then-state-only `features[3]` were

@@ -684,7 +684,7 @@ or α sweep.
 is flat across 6.5M episodes; the agent converges by episode ~2,000. It missed
 the mean (21.0% vs ≥32%) and worst-panel (19.4% vs ≥25%) targets and met only
 the p5 one (16.0%). Its real yield was catching a 6.4-point evaluation
-regression from 9b0a880 that four prior documented runs had been scored
+regression from 6da23a9 that four prior documented runs had been scored
 against — see Finding #13 and the 2026-07-28 journal entry. The linear
 evaluation tie-break is back to `random`, restoring the ~27.5% baseline.
 
