@@ -17,24 +17,26 @@ const initSeed = Number(initOverride ? mode?.slice('--init='.length) : memberArg
 if (initOverride && (!/^--init=\d+$/.test(mode ?? '') || !Number.isInteger(initSeed) || initSeed > 0xffffffff)) {
   throw new Error('Expected an unsigned 32-bit initialization seed');
 }
-const checkpoint = initOverride || (mode && ['--random-output', '--original-rate', '--ema', '--short-horizon'].includes(mode))
+const checkpoint = initOverride || (mode && ['--neutral-output', '--original-rate', '--ema', '--short-horizon'].includes(mode))
   ? undefined : mode;
 const gamma = mode === '--short-horizon' ? 0.95 : cfg.gamma;
 const rate = mode === '--original-rate' ? 0.001 : cfg.rate;
 const member = Number(memberArg);
-// All non-default training arms reproduce the random-output baseline.
-const zeroOutput = mode === undefined;
+// Every other arm starts from random output weights.
+const zeroOutput = mode === '--neutral-output';
 const confirmation = diagnosticArg === '--confirmation';
 const panel = /^--panel=(\d+),(\d+)$/.exec(diagnosticArg ?? '');
 const diagnostics = !checkpoint || confirmation || panel !== null || diagnosticArg === '--diagnostics';
 if (!root || !Number.isSafeInteger(member) || extraArgs.length || checkpoint?.startsWith('--')
   || (diagnosticArg && (!diagnostics || !checkpoint))) {
-  throw new Error('Expected OUTPUT_DIR SEED [--random-output | --original-rate | --ema | --short-horizon | --init=SEED | FROZEN_CHECKPOINT [--diagnostics | --confirmation | --panel=FIRST,COUNT]]');
+  throw new Error('Expected OUTPUT_DIR SEED [--neutral-output | --original-rate | --ema | --short-horizon | --init=SEED | FROZEN_CHECKPOINT [--diagnostics | --confirmation | --panel=FIRST,COUNT]]');
 }
 const start = panel ? Number(panel[1]) : confirmation ? 721000000 : 153000000;
 const count = panel ? Number(panel[2]) : confirmation ? 500 : 200;
 if (!Number.isSafeInteger(count) || count <= 0) throw new Error('Expected a positive panel size');
 assertClean(checkGameSeeds([start, start + count - 1], 'game seeds'), 'train-motion-network');
+// Seeds are read as 32 bits, so a larger label would repeat another member's run.
+assertClean(checkGameSeeds([member], 'training seed'), 'train-motion-network');
 const dir = join(root, 'neural-' + member);
 mkdirSync(dir);
 const steps = 250000;
@@ -127,7 +129,7 @@ for (let seed = start; seed < start + count; seed++) {
     }
     const result = test.step(action);
     if (result.done) {
-      rows.push({ arm: 'neural', member, hash, seed, ...(config.mazeFingerprint ? { fingerprint } : {}), outcome: result.outcome,
+      rows.push({ arm: 'neural', member, hash, seed, fingerprint, outcome: result.outcome,
         steps: result.info.step, left: result.info.pelletsLeft });
       if (diagnostics) {
         diagnosticRows.push({ member, hash, seed, checkpointStep: step,

@@ -32,9 +32,10 @@ export class MotionNetwork {
   private v = new Float64Array(SIZE);
   private updates = 0;
 
-  // Equal initial scores raised the worst member from 21.8% to 35.6%
-  // on the 500-game confirmation panel. Keep random hidden units.
-  constructor(seed: number, zeroOutput = true) {
+  // zeroOutput gives every move the same initial score. It gained 5.4 points on
+  // the five development seeds but lost 5.6 [-14.4, 1.7] on ten fresh ones
+  // (experiments/motion-validation), so random output stays the default.
+  constructor(seed: number, zeroOutput = false) {
     const rng = new SeededRng(seed ^ 0x12345);
     for (let i = 0; i < (zeroOutput ? OUTPUT : SIZE - 1); i++) {
       this.weights[i] = (2 * rng.next() - 1) * Math.sqrt(6 / (i < OUTPUT ? INPUT : WIDTH));

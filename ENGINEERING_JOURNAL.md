@@ -5579,7 +5579,7 @@ Changing one maze fingerprint in a scratch copy blocked the paired comparison.
 
 ## 2027-01-01 — Equal initial move values and consistency across training seeds
 
-**Setup.** Based on 2dfa95d, Node 22.23.5, five CPU processes (four paired
+**Setup.** Based on 4c5dddf, Node 22.23.5, five CPU processes (four paired
 workers for exchanges). The training settings and [outcome tables](test_history.md)
 use the closed maze and fixed 250k endpoint. Local evidence in
 bench-out/consistency-1798827803 includes protocol, div-*.jsonl, stats.py,
@@ -5646,3 +5646,54 @@ below random. Keep random as the neural reference and leave production
 unchanged. A future stability claim needs fresh training seeds as well as
 fresh boards. The frozen games primarily measure behavior of a trained
 policy, while the new seeds can expose failures in the training recipe.
+
+## 2027-01-01 — The neural result holds on the closed board
+
+**Context and hypothesis.** The neural networks had been replayed on the closed Classic
+board but the linear controls had not, so the two could not be compared. If the neural
+networks' deficit came from the old doorway, it should shrink on the closed board.
+
+**Change.** `eval-motion.ts` takes an optional `transfer` argument. Without it, policies
+trained on the open doorway are still refused. No policy was retrained.
+
+**Validation.** With the doorway reopened in memory, the merged code reproduced all 2,200
+linear and fixed rows and all 1,000 neural rows of the original runs byte for byte. The
+differences below therefore come from the board, not from the merge. Rows and the control
+script are in `bench-out/closed-motion-20270101` (table in `test_history.md`).
+
+**Result.** Clears out of 1,000: A 420 (345 before), linear motion 403 (341), neural 93
+(72). Neural is 32.7 points behind A (95% interval 26.3 to 39.3) and 31.0 behind linear
+motion. Linear motion is level with A (−1.7, −8.7 to 5.3). The score changes caused by the
+board are uncertain for the linear players, because each interval includes zero.
+
+**Surprise.** All five A policies cleared 84 of 200 games, so they add little evidence
+beyond one policy. The neural total is still mostly seed 31 (86 of 93).
+
+**Limits.** All policies learned on the open doorway; this measures old policies on the new
+board, not what training on it would give. These games were already used for development.
+
+**Decision.** The earlier conclusion stands: do not promote the neural network or the
+motion inputs, and keep the defaults.
+
+**Lesson.** Before reading a score change as an effect of the board, reproduce the old
+scores with the new code on the old board.
+
+## 2027-01-02 — Random output weights restored as the neural default
+
+**Context.** The neutral-start branch kept zero output weights as the trainer default,
+although its own validation on ten fresh training seeds missed the gate (−5.58 points
+[−14.38, 1.70] against random) and the roadmap kept random as the reference. This corrects
+the earlier decision to use neutral starts in the experimental network.
+
+**Change.** Random output is the default again and `--neutral-output` selects zero output
+weights; `--random-output` is gone. `eval-motion.ts` takes `--members=` and `--transfer`,
+because two branches had given its fifth position different meanings. Transfer rows say so,
+every neural row records the maze fingerprint, and `compare-motion.mjs` refuses to pair
+rows from different or unrecorded mazes. The neural trainer rejects seeds outside 32 bits.
+Two commit references orphaned by a history rewrite now name the identical rewritten commits.
+
+**Validation.** Retraining seed 31 both ways reproduced the weights of the committed
+`slow-31` (default) and `neutral-31` (`--neutral-output`) checkpoints exactly.
+
+**Lesson.** When a follow-up refutes a change, revert the default in the same commit.
+Recording the refutation does not undo the code.

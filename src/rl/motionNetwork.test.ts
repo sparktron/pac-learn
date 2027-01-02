@@ -62,8 +62,8 @@ test('a shorter discount changes only the future term', () => {
 });
 
 test('neutral initialization keeps hidden diversity and gives all moves identical initial scores', () => {
-  const net = new MotionNetwork(71);
-  const old = new MotionNetwork(71, false);
+  const net = new MotionNetwork(71, true);
+  const old = new MotionNetwork(71);
   const boundary = networkConfig.inputs * networkConfig.hidden;
   expect(net.weights.slice(0, boundary)).toEqual(old.weights.slice(0, boundary));
   expect(net.weights.slice(boundary).every(x => x === 0)).toBe(true);

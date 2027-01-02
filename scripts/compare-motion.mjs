@@ -41,6 +41,8 @@ function main() {
     rows.push(row);
   }
   if (!games.size) throw new Error('No data rows');
+  // Rows written before fingerprints were recorded have none; they only pair with each other.
+  if (new Set(rows.map(row => row.fingerprint)).size > 1) throw new Error('Cannot pair rows from different or unrecorded mazes');
   const expected = ['fixed', ...arms.flatMap(arm => MEMBERS.map(m => `${arm}/${m}`))];
   for (const [seed, game] of games) {
     const missing = expected.filter(key => !game.has(key));

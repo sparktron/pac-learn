@@ -44,7 +44,7 @@ cli=node_modules/vite-node/dist/cli.mjs
 mkdir "$D/original" "$D/slow" "$D/mid"
 for s in 31 43 59 71 89; do
   node "$cli" scripts/train-motion-network.ts -- "$D/original" "$s" --original-rate
-  node "$cli" scripts/train-motion-network.ts -- "$D/slow" "$s" --random-output
+  node "$cli" scripts/train-motion-network.ts -- "$D/slow" "$s"
   node "$cli" scripts/motion-junctions.ts -- "$D/original" "$s" > "$D/junctions-$s.jsonl"
   node "$cli" scripts/train-motion-network.ts -- "$D/mid" "$s" "$D/original/neural-$s/model-100000.json"
   node "$cli" scripts/overnight-bench.ts -- outDir="$D/motion-$s" seed="$s" rulesVersion=2 \

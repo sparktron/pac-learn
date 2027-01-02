@@ -25,7 +25,7 @@ node experiments/motion-validation/analyze.mjs experiments/motion-validation/row
 
 Training ran on Linux x86_64 with Node 22.23.5 and an Intel i9-10900K
 (20 logical CPUs, at most six concurrent training processes). The source
-was `8fc573f23017589840f8e3abb515018122419cd1` with the two evaluator
+was `09e95231543103483fab3585456117ba7cc3bf7c` with the two evaluator
 CLI changes and experiment runner in this validation commit. Training
 logic was unchanged. The archived JSONL panels contain the full maze
 fingerprints and frozen checkpoint hashes. Local logs, configs, checkpoints,

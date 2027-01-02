@@ -1,8 +1,9 @@
 # Neutral starts for the motion network
 
 The five files are frozen final checkpoints from 250,000 steps on strict
-Classic. The neural trainer now starts with random hidden units and zero
-output weights. This makes all legal moves tie at initialization. The seeded
+Classic. They were trained with `--neutral-output`: random hidden units and zero
+output weights. The gain did not replicate on ten fresh training seeds
+([validation](../motion-validation/README.md)), so random output is the default. This makes all legal moves tie at initialization. The seeded
 tie breaker and exploration still operate. The network learns from game rewards
 with no escape planner. These research files use the headless runner.
 
@@ -29,10 +30,10 @@ done
 ```
 
 To train from scratch, run
-`node node_modules/vite-node/dist/cli.mjs scripts/train-motion-network.ts -- OUTPUT_DIR MEMBER`
+`node node_modules/vite-node/dist/cli.mjs scripts/train-motion-network.ts -- OUTPUT_DIR MEMBER --neutral-output`
 with a fresh output root. The optional training flags are mutually exclusive.
-Each selects a control with random output weights. Use `--random-output` for
-the previous default, `--ema` to score an exponential average with half-life
+Without `--neutral-output`, every arm starts from random output weights. Use no
+flag for the default, `--ema` to score an exponential average with half-life
 1,000 optimizer updates, `--short-horizon` for discount 0.95, or `--init=31`
 to replace only the initialization seed. The archived 0.001 arm still uses
 `--original-rate`. Training evaluates the final model on the original 200

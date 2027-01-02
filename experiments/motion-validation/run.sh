@@ -34,14 +34,14 @@ done | xargs -n 2 -P 6 bash -eu -c '
       evalEpisodes=200 evalEvery=999999 snapshotEvery=0
   else
     mode=()
-    if [[ $arm == random ]]; then mode=(--random-output); fi
+    if [[ $arm == neutral ]]; then mode=(--neutral-output); fi
     node "$cli" scripts/train-motion-network.ts -- "$out/$arm" "$member" "${mode[@]}"
     node "$cli" scripts/train-motion-network.ts -- "$out/panel-$arm" "$member" \
       "$out/$arm/neural-$member/model-250000.json" "--panel=$first,$games"
   fi
 ' _ "$out" "$cli" "$first" "$games"
 node "$cli" scripts/eval-motion.ts -- - "$out" "$first" "$games" \
-  "$(IFS=,; echo "${members[*]}")" > "$out/linear.jsonl"
+  "--members=$(IFS=,; echo "${members[*]}")" > "$out/linear.jsonl"
 for arm in neutral random; do
   cat "$out/panel-$arm"/neural-*/rows.jsonl > "$out/$arm.jsonl"
 done
