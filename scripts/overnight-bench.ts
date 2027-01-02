@@ -498,7 +498,7 @@ const panelWinRates: number[] = resumed?.panelWinRates ?? [];
 // agent was measured best with: 'pellet' for tabular (T4, +44% score),
 // 'random' for linear (2026-07-28 A/B, +6.1 points of eval win rate — see
 // LinearQLearningAgent.defaultEvalTieBreak). Exposed as a knob because
-// 9b0a880 changed it with no benchmark re-run, and that cost six months of
+// 6da23a9 changed it with no benchmark re-run, and that cost six months of
 // baseline comparability; A/B-ing it must not require editing this file.
 const evalTieBreak = ((): GreedyTieBreak => {
   const v = arg('evalTieBreak', algorithm === 'linear' ? 'random' : DEFAULT_EVAL_TIE_BREAK);

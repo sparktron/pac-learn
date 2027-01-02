@@ -21,7 +21,8 @@ for seed in 31 43 59 71 89; do
 done
 ```
 
-Omit the final JSON argument to train from scratch. Every 50,000 steps the
+Omit the final JSON argument to train from scratch at the new 0.00025 rate.
+Pass `--original-rate` in its place for the original 0.001 rate on the current board. Every 50,000 steps the
 trainer saves inference weights and automatically scores the final checkpoint.
 To score an intermediate checkpoint, pass its path as the third argument.
 Append `--diagnostics` to also write `diagnostics.jsonl` with per-game counts
@@ -34,7 +35,7 @@ of the original reward. Actions are all legal moves. The pellet direction
 still uses the standard nearest-pellet search. There is no escape simulation.
 
 For paired analysis, generate the baseline file with
-`scripts/eval-motion.ts -- A_DIR MOTION_DIR 153000000 200 transfer` via vite-node,
-redirecting stdout to baseline.jsonl. `transfer` admits policies trained before the
+`scripts/eval-motion.ts -- A_DIR MOTION_DIR 153000000 200 --transfer` via vite-node,
+redirecting stdout to baseline.jsonl. `--transfer` admits policies trained before the
 doorway was closed. The training flags and seed lists are in test_history.md.
 Run `node scripts/compare-motion.mjs baseline.jsonl "$out"/neural-*/rows.jsonl`.

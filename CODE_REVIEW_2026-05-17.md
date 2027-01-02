@@ -45,7 +45,7 @@ const lastReversed = (this.lastAction + 2) % 4 === this.secondLastAction;
 `DIRECTIONS = ['up','down','left','right']`, so `+2 mod 4` pairs
 up(0)↔left(2), down(1)↔right(3). The actual geometric opposites are
 up↔down and left↔right. The entire anti-oscillation feature (commits
-a4ebec6, 36c5ec7, 225f8b3) is broken: it never blocks real up↔down
+926fc08, 433768f, d094ff5) is broken: it never blocks real up↔down
 oscillation and spuriously trims legal actions during legitimate
 up→left→up corner-circling.
 

@@ -1,5 +1,22 @@
 # Development Roadmap — Training Quality
 
+## 2027-01-01 — Neural initialization validation
+
+[Independent validation](experiments/motion-validation/README.md) on ten
+fresh training seeds found 37.88% clears for neutral output, 43.46% for
+random output, and 39.34% for linear motion. Neutral missed both
+preregistered gates. Keep production unchanged and keep random initialization
+as the neural reference. Investigate the severe neutral failure on seed 109
+and require a new seed panel for any proposed stability fix.
+
+## 2026-12-31 — Trace lost games under the lower neural rate
+
+[Matched closed-board runs](experiments/neural-stability/README.md) raised
+neural clears from 8.8% to 38.7%. Linear motion still cleared 39.9%. Next
+trace the first divergent moves on seed 71's 65 losses and 25 gains against
+linear, then test the explanation on the other seeds. Separate corridor
+oscillation from junction choice. Reserve new games for confirmation.
+
 ## 2026-12-31 — Diagnose neural policy instability
 
 [Checkpoint replays](test_history.md#2026-12-31--neural-motion-checkpoint-replay)
@@ -667,7 +684,7 @@ or α sweep.
 is flat across 6.5M episodes; the agent converges by episode ~2,000. It missed
 the mean (21.0% vs ≥32%) and worst-panel (19.4% vs ≥25%) targets and met only
 the p5 one (16.0%). Its real yield was catching a 6.4-point evaluation
-regression from 9b0a880 that four prior documented runs had been scored
+regression from 6da23a9 that four prior documented runs had been scored
 against — see Finding #13 and the 2026-07-28 journal entry. The linear
 evaluation tie-break is back to `random`, restoring the ~27.5% baseline.
 

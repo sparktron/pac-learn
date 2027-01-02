@@ -35,3 +35,41 @@ test('learns a terminal reward and reloads unchanged scores across all legal mov
   expect(copy.greedy(moves, new SeededRng(5))).toBe(model.greedy(moves, new SeededRng(5)));
   expect(() => MotionNetwork.frozen([NaN])).toThrow();
 });
+
+test('a fourfold rate reduction scales the first Adam update with a fixed batch', () => {
+  const original = new MotionNetwork(43);
+  const slow = new MotionNetwork(43);
+  const start = original.weights.slice();
+  const input = new Float32Array(15).fill(0.5);
+  const batch = [{ input, reward: -50, next: [input] }];
+  expect(() => slow.train(batch, 0)).toThrow('Invalid Adam rate');
+  expect(slow.train(batch)).toBe(original.train(batch, 0.001));
+  expect(slow.weights).not.toEqual(start);
+  original.weights.forEach((value, i) => {
+    expect(slow.weights[i] - start[i]).toBeCloseTo((value - start[i]) / 4, 12);
+  });
+});
+
+test('a shorter discount changes only the future term', () => {
+  const net = new MotionNetwork(71);
+  net.weights.fill(0);
+  net.weights[net.weights.length - 1] = 2;
+  net.sync();
+  const input = new Float32Array(15);
+  const batch = [{ input, reward: 100, next: [input] }];
+  expect(() => net.train(batch, undefined, NaN)).toThrow(/discount/);
+  expect(net.train(batch, undefined, 0.95)).toBeCloseTo((2 - 1 - 0.95 * 2) ** 2);
+});
+
+test('neutral initialization keeps hidden diversity and gives all moves identical initial scores', () => {
+  const net = new MotionNetwork(71, true);
+  const old = new MotionNetwork(71);
+  const boundary = networkConfig.inputs * networkConfig.hidden;
+  expect(net.weights.slice(0, boundary)).toEqual(old.weights.slice(0, boundary));
+  expect(net.weights.slice(boundary).every(x => x === 0)).toBe(true);
+  const input = new Float32Array(15).fill(1);
+  expect(net.score(input)).toBe(0);
+  expect(old.score(input)).not.toBe(0);
+  expect(net.train([{ input, reward: 100, next: [input] }])).toBe(1);
+  expect(net.score(input)).toBeGreaterThan(0);
+});

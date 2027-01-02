@@ -109,26 +109,26 @@ Reverse-chronological. Each commit hash is in `git log` for full diffs.
 ### Infrastructure / observability
 | Hash | Change | Why |
 |---|---|---|
-| `25dc5d4` | Validate `loadPolicy=` up-front; nullglob the merge step | 32 silent crashes if path typo'd |
-| `da23704` | Timestamped+labeled top-level folders, fail-fast on collision (Options A + B) | Old runs got mixed across executions |
-| `9e1ddde` | Parallel federated training (run-parallel.sh + merge-policies.ts) | Use all 32 threads |
-| `1321043` | Per-eval pelletsLeft quintile histogram | distinguish "lucky run" from consistent close finishes |
-| `ebda317` | Bump default `evalEpisodes` 30 → 200 | SE was ~100 pts, larger than typical learning gain |
-| `ac7c178` | Add `pelletsLeft`, `termReason`, `stdScore`, `wins` columns | original 0-win diagnosis was blind |
-| `443f952` | Bench reapplies CLI hypers after `agent.load()` | Bug: load() overrode CLI ε/α/γ |
+| `9380ec8` | Validate `loadPolicy=` up-front; nullglob the merge step | 32 silent crashes if path typo'd |
+| `9eb4322` | Timestamped+labeled top-level folders, fail-fast on collision (Options A + B) | Old runs got mixed across executions |
+| `41d17b3` | Parallel federated training (run-parallel.sh + merge-policies.ts) | Use all 32 threads |
+| `54f28a8` | Per-eval pelletsLeft quintile histogram | distinguish "lucky run" from consistent close finishes |
+| `389ffb4` | Bump default `evalEpisodes` 30 → 200 | SE was ~100 pts, larger than typical learning gain |
+| `b8e3f05` | Add `pelletsLeft`, `termReason`, `stdScore`, `wins` columns | original 0-win diagnosis was blind |
+| `98901c8` | Bench reapplies CLI hypers after `agent.load()` | Bug: load() overrode CLI ε/α/γ |
 
 ### Agent / environment
 | Hash | Change | Why |
 |---|---|---|
 | _(deep-dive-audit branch, D3.2)_ | **Frightened ghosts may now reverse to flee** (flee over `legal`, not the reverse-filtered `candidates`) | ⚠️ **Behavior change — affects baseline.** Widens Pac's ghost-eat window after a power pellet so `ghostEatReward` stays learnable; a cornered edible ghost no longer stalls. Eval/training numbers from before this commit are not directly comparable for power-pellet-heavy play. |
-| `6fa8952` | Add `powerPelletsLeftBucket` to obs (key v7, 3 buckets) | Agent had no signal about power-pellet panic-button availability |
-| `212e472` | State-conditional ε floor (`endgameEpsilon`) | Concentrate exploration in late-game (Priority 3b) |
-| `1b53afb` | Env-level endgame-curriculum reset (`clearPelletsTo`) | Force exposure to endgame states (Priority 3a) |
-| `7ebbac3` | Bump default `maxSteps` 400 → 800 | 400 made winning physically impossible |
-| `6fe2bdf` | Add `pelletsRemainingBucket` to obs (key v6, 5 buckets) | Same obs in opening vs endgame is wrong |
-| `a2cc282` | Reward reshape: `winBonus=1000`, drop `survivalReward`, pellet-escalation 1×→6× | Agent was paid to loiter, not to win |
-| `4687cce` | Optimistic Q-init (`-1` → `50`) | Pessimistic init caused premature commitment |
-| `7260980` | Slow ε decay (`0.999`→`0.99999`), raise floor (`0.05`→`0.15`) | ε hit floor by ep 4.6k — agent locked into mediocre policy |
+| `614ce31` | Add `powerPelletsLeftBucket` to obs (key v7, 3 buckets) | Agent had no signal about power-pellet panic-button availability |
+| `a2e729b` | State-conditional ε floor (`endgameEpsilon`) | Concentrate exploration in late-game (Priority 3b) |
+| `b1b5a95` | Env-level endgame-curriculum reset (`clearPelletsTo`) | Force exposure to endgame states (Priority 3a) |
+| `2baff58` | Bump default `maxSteps` 400 → 800 | 400 made winning physically impossible |
+| `fffb0ad` | Add `pelletsRemainingBucket` to obs (key v6, 5 buckets) | Same obs in opening vs endgame is wrong |
+| `44c0738` | Reward reshape: `winBonus=1000`, drop `survivalReward`, pellet-escalation 1×→6× | Agent was paid to loiter, not to win |
+| `febfaf8` | Optimistic Q-init (`-1` → `50`) | Pessimistic init caused premature commitment |
+| `ed32108` | Slow ε decay (`0.999`→`0.99999`), raise floor (`0.05`→`0.15`) | ε hit floor by ep 4.6k — agent locked into mediocre policy |
 
 ---
 
@@ -162,7 +162,7 @@ Things we now consider settled. Don't waste time re-testing these unless somethi
 
 13. **The linear agent converges in ~2,000 episodes, and `pellet` tie-breaking costs it 6 points.** Two results from the 2026-07-28 soak (5 seeds × ~6.5M episodes, stopped at 85%):
     - **Training duration is not a lever.** Win rate is flat end to end. Seed 7 by decile: 20.86% (ep 2k–648k) → 21.28% (ep 5.8M–6.5M); first-100 vs last-100 checkpoints across all five seeds differ by −0.30 to +0.58 points. The agent is converged by its first checkpoint at episode 2,016. Cap linear runs at minutes, not hours.
-    - **Finding #11's `pellet` default does not transfer from the tabular agent to the linear one.** 9b0a880 (2026-07-27) pointed the linear agent at it on the premise that continuous Q-values never tie. Measured: **1.7% of multi-action decisions are exact ties** (`features[0]` bias and `features[3]` pellet-distance are action-independent and cancel in the argmax; most of the rest are binary). Deterministic tie resolution cycles. A/B at seed 7, 8 min, tie-break the only variable: **`random` 27.39% vs `pellet` 21.33%** mean eval wins, max checkpoint 37.0% vs 27.0%, avgLen 362.4 vs 396.0, training win rate identical (10.27% vs 10.28%). The linear default is now `random`; the tabular default stays `pellet`. Each agent declares its own `defaultEvalTieBreak`.
+    - **Finding #11's `pellet` default does not transfer from the tabular agent to the linear one.** 6da23a9 (2026-07-27) pointed the linear agent at it on the premise that continuous Q-values never tie. Measured: **1.7% of multi-action decisions are exact ties** (`features[0]` bias and `features[3]` pellet-distance are action-independent and cancel in the argmax; most of the rest are binary). Deterministic tie resolution cycles. A/B at seed 7, 8 min, tie-break the only variable: **`random` 27.39% vs `pellet` 21.33%** mean eval wins, max checkpoint 37.0% vs 27.0%, avgLen 362.4 vs 396.0, training win rate identical (10.27% vs 10.28%). The linear default is now `random`; the tabular default stays `pellet`. Each agent declares its own `defaultEvalTieBreak`.
     - **Held-out panels were not where the surprise was.** Pooled over ~16k checkpoints each: panel 1000000 = 21.3%, 2000000 = 21.7%, 3000000 = **19.4%**, 4000000 = 21.8%. The historical single panel was never badly unrepresentative.
 
 14. **The endgame blind spot is the pellet horizon, and it is measured.** D11's feature work (2026-07-28) failed in a way that localized the problem precisely. Adding a second pellet-distance feature drove the agent into a stable attractor: 0 wins with **exactly 2 pellets left**, on every checkpoint from ~26k episodes onward, while its *training* win rate hit an all-time high of 12.06%. `PELLET_SEARCH_RADIUS=12` means the last pellets are beyond the BFS horizon, so every pellet-distance feature returns its "none in range" sentinel (1.0) and carries **no gradient in exactly the states that decide the win**. The agent is not failing to learn the endgame; it cannot see it. At ε=0.05 random exploration still stumbles into the last pellets, which is why training wins rose while greedy eval collapsed to ~1%. **Consequence:** fix the horizon before adding any further pellet-direction/distance feature — otherwise more features simply add weight mass to a saturated signal. This is the concrete, measurable form of Root cause A ("the state representation aliases away the maze").
@@ -188,7 +188,7 @@ config, top-level stats, what it told us.
 
 #### 2026-12-04 — Full-board plateau and single-action replays
 
-Working tree at `1ed3daf` plus the November changes. Each cell counts
+Working tree at `bb95ed6` plus the November changes. Each cell counts
 greedy wins in 200 classic two-ghost games. Each step budget restarts the
 same seeded training stream. Panels start at 9.1M, 9.2M, 9.3M and 9.4M,
 50 consecutive game seeds each. Random tie draws restart at 0xE0A1 per
@@ -291,7 +291,7 @@ starts at `0xE0A1` for each panel.
 
 #### 2026-11-27 — Learning plateau and evaluation isolation audit
 
-Revision `1ed3daf`, classic maze, two ghosts, training seed 7. Each frozen
+Revision `bb95ed6`, classic maze, two ghosts, training seed 7. Each frozen
 policy played 50 full-board games on each of the four standard panels, in
 order 1000000, 2000000, 3000000, 4000000. Evaluation uses each agent's
 default greedy tie-break. The ordinary bench uses a step penalty of −0.1.
@@ -572,13 +572,13 @@ policies, and the standalone replay and evaluation probes were written to
   | 3007 | 6,570,467 | 10.51% | 21.09% | 19.48% | 16.0% |
   | 4007 | 6,552,860 | 10.54% | 21.06% | 19.41% | 16.0% |
 
-- **Verdict:** ❌ on mean and worst-panel, ✅ on p5 only. **Learning is flat** — see Finding #13. The run's real yield was diagnostic: matched against the 2026-07-26 baseline on the same seeds, panel, and episode range (<160k), it scored 6.4 points lower on *every* seed with training unchanged, which isolated the 9b0a880 evaluation-tie-break regression.
+- **Verdict:** ❌ on mean and worst-panel, ✅ on p5 only. **Learning is flat** — see Finding #13. The run's real yield was diagnostic: matched against the 2026-07-26 baseline on the same seeds, panel, and episode range (<160k), it scored 6.4 points lower on *every* seed with training unchanged, which isolated the 6da23a9 evaluation-tie-break regression.
 - **Note:** the processes were SIGKILLed, so no `summary.json` was written; all numbers are recomputed from `evals.csv`/`episodes.csv`. `run-soak.sh` now recovers from this case.
 - **Artifacts:** `bench-out/20260727-235405-linear-soak/`.
 
 #### 2026-07-28 — `ab-tiebreak` (2 × 8 min, seed 7)
 
-- **Goal:** Isolate whether 9b0a880's evaluation tie-break explains the soak's 6.4-point shortfall against the baseline.
+- **Goal:** Isolate whether 6da23a9's evaluation tie-break explains the soak's 6.4-point shortfall against the baseline.
 - **Config:** `algorithm=linear ghosts=2 seed=7 durationMin=8 endgameCurriculum=0.90 stepPenalty=-0.02 evalEpisodes=200 evalEvery=500`, varying only the new `evalTieBreak` knob.
 - **Result:**
 
@@ -800,10 +800,10 @@ policies, and the standalone replay and evaluation probes were written to
 
 #### 2026-05-15 evening — `run1`/`run2`/`run3`/`run6` (sub-runs of initial overnight)
 
-- **Goal:** First test of the 5 fixes from the "implement fixes" commit batch (commits `7260980` through `ac7c178`).
+- **Goal:** First test of the 5 fixes from the "implement fixes" commit batch (commits `ed32108` through `b8e3f05`).
 - **Config:** Single-threaded `run-overnight.sh` sequential runs. `ghosts=3` for run1/run2/run3/run6.
 - **Result:** **0 training wins, 0 greedy wins**. Best minPelletsLeft 44 (run1), 61 elsewhere.
-- **Verdict:** Initial fix batch wasn't enough on its own. Needed `1b53afb` (curriculum), `212e472` (state-conditional ε), and `6fa8952` (powerPelletsLeftBucket).
+- **Verdict:** Initial fix batch wasn't enough on its own. Needed `b1b5a95` (curriculum), `a2e729b` (state-conditional ε), and `614ce31` (powerPelletsLeftBucket).
 - **Note:** Archived under `bench-out/_archive/pre-ab-tests/`. Pre-curriculum, pre-powerPelletBucket.
 
 #### Pre-2026-05-15 — Original 75-min run (the audit baseline)
@@ -1601,7 +1601,7 @@ The preregistration, exact launcher, source fingerprints and preflight
 are in `bench-out/2026-12-10-cnn-capture`. Each cell wrote its log,
 checkpoint, per-panel results and summary under `screen`. Aggregated results
 are in `screen/report.json`, with the validation script in `report.py`.
-The underlying commit is `3c932a2` on a dirty working tree. These raw
+The underlying commit is `3805eb7` on a dirty working tree. These raw
 artifacts are gitignored. This ledger preserves the metrics and configuration.
 
 ### 2026-12-12 — Natural-endgame CNN experiment preflight
@@ -2287,7 +2287,7 @@ node ./node_modules/vite-node/dist/cli.mjs scripts/paired-arms-report.ts -- $O/r
 
 ## 2026-12-17 — Escape decision replay
 
-Revision `28c8da4`, Node 22.23.5, default Classic, two ghosts, 1,000 steps.
+Revision `b79c74f`, Node 22.23.5, default Classic, two ghosts, 1,000 steps.
 Gate 1 f1, training seeds 31/43/59/71/89. Frozen greedy, full legal action set,
 ties seeded with game seed XOR 0xE0A1. Panels previously opened. The 153M
 replay covered captures only. The 174M replay covered all 5,000 outcomes.
@@ -2364,7 +2364,7 @@ scripts/planner-panel.sh "$O/bundled-none" policies/linear-endgame-seed31.json n
 
 ## 2026-12-23 — Opponent replays and mechanics
 
-[Review](CORE_REVIEW_2026-12-23.md) · master `e7f8755` plus review changes · Node 22.23.5.
+[Review](CORE_REVIEW_2026-12-23.md) · master `d05797d` plus review changes · Node 22.23.5.
 Classic board, 290 collectibles, one Pac, two ghosts, full starts, default speeds and tile rules, 1,000-step cap. Frozen greedy policies, random ties from `gameSeed ^ 0xE0A1`, 100 shared development games 153000000–153000099 per row and opponent. The 3,600 outcomes reuse those 100 seeds.
 
 | Classic control | Play set | Clears | Captures | Timeouts | Steps | Filter narrowed | Filter forced |
@@ -2438,7 +2438,7 @@ remaining. These are repeated development seeds and the combined rules change.
 
 ## 2026-12-29 — Independent play controls
 
-Current main checkout e7f8755 with local changes. Arm A from the observation-reuse worktree, 250k steps, training seeds 31/43/59/71/89. All legal moves, no escape inputs. Same 100 development seeds starting at 153000000 and tie seed XOR 0xE0A1. Cells are clears/captures/timeouts. First four columns of results count 500 plays each. The deterministic local rule with seeded ties runs once per board (100). Pellet-only repeats the same rule across all five members.
+Current main checkout d05797d with local changes. Arm A from the observation-reuse worktree, 250k steps, training seeds 31/43/59/71/89. All legal moves, no escape inputs. Same 100 development seeds starting at 153000000 and tie seed XOR 0xE0A1. Cells are clears/captures/timeouts. First four columns of results count 500 plays each. The deterministic local rule with seeded ties runs once per board (100). Pellet-only repeats the same rule across all five members.
 
 | Opponent and rules | Learned | Ghost weights zero | Pellet only | Both pellet terms zero | Fixed local |
 |---|---|---|---|---|---|
@@ -2492,7 +2492,7 @@ Frozen replay via scripts/eval-motion.ts followed by scripts/compare-motion.mjs 
 
 ## 2026-12-30 — Strict 50k search-feature and clipping screen
 
-Clean source `e906fbe`, Node 22.23.5, Linux x86-64. Classic ghosts, strict
+Clean source `4c47c23`, Node 22.23.5, Linux x86-64. Classic ghosts, strict
 v2, full boards, all legal train and play actions, 50,000 environment steps
 and five matched training seeds. Each policy played games 153000000–153000199
 with random ties from game seed XOR `0xE0A1`. All bench clear and capture
@@ -2526,7 +2526,7 @@ shared development panel.
 
 ## 2026-12-31 — Reward-only neural motion experiment
 
-[Checkpoints and replay](experiments/neural-20261230/README.md). Run on Dec 30, Node 22.23.5, five concurrent CPU processes, working tree at e906fbe with local motion changes. Strict v2 Classic, two ghosts, 1,000-step cap, all legal moves, same rewards as motion with a uniform 0.01 multiplier. Each seed ran 250k steps, ε from 0.30 to 0.07 exponentially, floor 0.05. Seed s drives exploration and the first episode. Further episode draws use s XOR 0x5eed. Initialization uses s XOR 0x12345, replay s XOR 0xbadc0de and evaluation ties game seed XOR 0xe0a1. Shared 15→32 ReLU→1 DQN, γ 0.997, Adam 0.001, squared TD error, uniform replay of 16,384 transitions, batch 8 every 4 steps from step 512, hard target sync every 2,000 environment steps.
+[Checkpoints and replay](experiments/neural-20261230/README.md). Run on Dec 30, Node 22.23.5, five concurrent CPU processes, working tree at 4c47c23 with local motion changes. Strict v2 Classic, two ghosts, 1,000-step cap, all legal moves, same rewards as motion with a uniform 0.01 multiplier. Each seed ran 250k steps, ε from 0.30 to 0.07 exponentially, floor 0.05. Seed s drives exploration and the first episode. Further episode draws use s XOR 0x5eed. Initialization uses s XOR 0x12345, replay s XOR 0xbadc0de and evaluation ties game seed XOR 0xe0a1. Shared 15→32 ReLU→1 DQN, γ 0.997, Adam 0.001, squared TD error, uniform replay of 16,384 transitions, batch 8 every 4 steps from step 512, hard target sync every 2,000 environment steps.
 
 | Seed | Clears | Captures | Timeouts | Clear rate |
 |---|---:|---:|---:|---:|
@@ -2572,7 +2572,7 @@ policies visit different states and play games of different lengths.
 
 ## 2026-12-24 — Phase 2B: vote and arms A-F
 
-Revision `d525ea2` plus the phase 2B changes, Node 22.23.5, Classic, two ghosts,
+Revision `9441200` plus the phase 2B changes, Node 22.23.5, Classic, two ghosts,
 1,000 steps. Greedy play, 1,000 games per training seed. Cells are
 clears/captures/timeouts. Arms are defined in the journal entry of this date.
 
@@ -2653,7 +2653,7 @@ scripts/arms-2b.sh full bench-out/arms-2b
 
 ## 2026-12-25 — Phase 2B: arm G (depth only, endgame training filter, clip 100)
 
-Revision `f7aa0f3` plus the arm G line in `scripts/arms-2b.sh`. Setup and cells as
+Revision `e149cdd` plus the arm G line in `scripts/arms-2b.sh`. Setup and cells as
 in the 2026-12-24 entry: 250,000 steps, 153M, clears/captures/timeouts.
 
 | Arm | Play filter | 31 | 43 | 59 | 71 | 89 |
@@ -2677,7 +2677,7 @@ scripts/arms-2b.sh full bench-out/arms-2b
 
 ## 2026-12-29 — Phase 3 cost pilot (risk labels)
 
-Revision `9b86d88` plus the collector. Policies `bench-out/arms-2b/250k/{B,G}-*`, 100
+Revision `bfd4f7d` plus the collector. Policies `bench-out/arms-2b/250k/{B,G}-*`, 100
 shared games from 181000000, no play filter, 16-step horizon, up to four decisions of
 each kind per game. Risk figures: futures 32–63 of 64. "Avoidable" means the move
 chosen on futures 0–31 cuts capture risk by at least 25 points; 95% intervals resample games.
@@ -2704,7 +2704,7 @@ python3 scripts/risk-pilot-report.py bench-out/risk-pilot
 
 ## 2026-12-29 — B playing from its own risk labels (upper bound for phase 3)
 
-Revision `7a3926c` plus `scripts/risk-label-play.ts`. 100 shared games from 182000000,
+Revision `da6233b` plus `scripts/risk-label-play.ts`. 100 shared games from 182000000,
 eight futures of 16 steps, no other play filter. Clears/captures/timeouts per seed:
 
 | Mode | 31 | 43 | 59 | 71 | 89 |
@@ -2846,7 +2846,7 @@ node node_modules/vite-node/dist/cli.mjs scripts/filter-loss-trace.ts -- \
 ## 2026-12-30 — Default recipe retrained on the closed maze (185000000–185004999)
 
 *Later the same day the closed maze became the classic maze. `closed.ts` patches the old
-board, so the commands below need commit `1ec371c`. On the new board the ordinary scripts
+board, so the commands below need commit `a56ae78`. On the new board the ordinary scripts
 give the same policies and games without it.*
 
 Clears / captures / timeouts per training seed, 5,000 games each, verified-endgame. The panel
@@ -2870,10 +2870,121 @@ CLOSED_SCRIPT=overnight-bench node node_modules/vite-node/dist/cli.mjs bench-out
 bench-out/closed-185/eval.sh retrained 31 0   # arm, training seed, 250-game shard 0-19
 ```
 
+## 2026-12-31 — Matched junctions and neural learning rate on closed Classic
+
+[Final checkpoints and commands](experiments/neural-stability/README.md).
+Fresh training on the closed board, strict v2, two Classic ghosts, all legal
+actions, no escape search. Seeds 31/43/59/71/89, 250k steps each. Same settings
+as Dec 30 with only Adam rate varied between networks. Same 200 open development
+games from 153000000. Final results are clears/captures/timeouts.
+
+| Seed | Original .001 | Reduced .00025 | Linear motion | Reduced gained/lost vs linear |
+|---|---|---|---|---|
+|31|0/188/12|97/103/0|77/123/0|56/36|
+|43|0/194/6|80/120/0|79/121/0|45/44|
+|59|0/192/8|83/117/0|82/118/0|43/42|
+|71|2/190/8|42/156/2|82/118/0|25/65|
+|89|86/114/0|85/115/0|79/121/0|36/30|
+|Total|88/878/34|387/611/2|399/601/0|205/217|
+
+Paired 95% percentile intervals with 20,000 game-cluster draws, conditional on these
+members. Reduced vs original +29.90 points [26.20, 33.60] with 341 gains and 42
+losses. Reduced vs linear −1.20 [−7.50, 5.20]. Final on-policy reversals fell
+from 78,645/411,191 to 30,668/356,654 and decisions at least 32 steps since
+pellet collection fell from 89,256 to 21,331.
+
+Original rate. Independent greedy clears at 50k and 100k, followed by statistics
+from the same junction visits on the 50k trajectory. Margin is mean Q(reverse)
+minus best non-reverse Q in network units. Displaced means a strictly better
+move than the 50k choice under the 100k network.
+
+|Seed|Clears 50k→100k|Visits|Strict reverse % 50k→100k|Mean margin 50k→100k|Displaced %|
+|---|---|---:|---|---|---:|
+|31|57→1|14826|1.17→1.44|−0.873→−1.271|6.80|
+|43|23→7|23580|0.99→1.41|−0.525→−0.841|2.55|
+|59|98→1|15363|0.57→0.97|−0.565→−0.900|3.82|
+|71|94→0|14572|0.49→0.88|−0.491→−0.897|5.02|
+|89|6→4|20776|1.92→2.00|−0.615→−1.046|2.60|
+
+## 2027-01-01 — Initial weights, stalls and neural consistency
+
+[Models, commands and controls](experiments/motion-consistency/README.md).
+Strict closed Classic, two ghosts, 250k training steps, same streams and
+hyperparameters as the December 31 slower network unless varied below.
+No action filters. First 200 games from 153000000 for development. Entries
+are clears. EMA averages parameters only for scoring. All arms other than
+the neutral start retained random initial output weights.
+
+|Member|Linear|Previous neural|EMA|Discount .95|Neutral|
+|---|---:|---:|---:|---:|---:|
+|31|77|97|93|74|73|
+|43|79|80|80|87|94|
+|59|82|83|72|87|71|
+|71|82|42|35|32|82|
+|89|79|85|68|98|85|
+|Total|399|387|348|378|405|
+|Captures|601|611|652|622|595|
+|Timeouts|0|2|0|0|0|
+
+Against previous neural, mean paired changes in points with 95% intervals
+were −3.90 [−6.90, −0.90] for EMA, −0.90 [−5.70, 3.80] for the shorter
+horizon and +1.80 [−1.90, 5.60] for neutral. Seed 71 lost 65 boards and
+gained 25 against linear under the old neural policy. At the first different
+move the neural policy reversed in a corridor on 4 losses and 1 gain,
+and at a junction on 19 losses and 7 gains. Other seeds combined had corridor
+reversals on 22 of 152 losses and 48 of 180 gains. Full replay for seed 71
+showed 10,118 corridor reversals and 7,211 junction reversals against 1,846
+and 57 for linear. Stalled decisions fell from 18,478 to 1,283 under neutral.
+
+|Initialization exchange partner|71 using partner|Partner using 71|
+|---|---:|---:|
+|31|87|69|
+|43|86|12|
+|59|87|81|
+|89|92|76|
+
+Frozen confirmation on 721000000 through 721000499, 500 shared games.
+The same training members were retained. Only the neutral candidate advanced.
+
+|Member|Previous neural|Neutral|Linear|Neutral gained/lost vs previous|
+|---|---:|---:|---:|---|
+|31|211|178|200|85/118|
+|43|194|239|198|108/63|
+|59|203|189|201|97/111|
+|71|109|212|189|155/52|
+|89|196|231|189|129/94|
+|Total|913|1049|977|574/438|
+|Captures|1585|1451|1523| |
+|Timeouts|2|0|0| |
+
+Neutral gained 5.44 points [3.00, 7.88] against previous neural and
+2.88 [−1.44, 7.12] against linear. Intervals resample entire game
+clusters 20,000 times with RNG seed 0x15300000, conditional on five members.
+
+## 2027-01-01 — Independent neural initialization validation
+
+500 frozen full boards per training seed and arm, starting at game seed
+836000000. Counts are clears / captures / timeouts.
+[Protocol and per-game archive](experiments/motion-validation/README.md).
+
+| Training seed | Neutral neural | Random neural | Linear motion |
+| ---: | ---: | ---: | ---: |
+| 103 | 191 / 309 / 0 | 216 / 284 / 0 | 204 / 296 / 0 |
+| 107 | 232 / 268 / 0 | 248 / 252 / 0 | 201 / 299 / 0 |
+| 109 | 26 / 469 / 5 | 215 / 285 / 0 | 190 / 310 / 0 |
+| 113 | 209 / 291 / 0 | 230 / 270 / 0 | 181 / 319 / 0 |
+| 127 | 191 / 309 / 0 | 203 / 297 / 0 | 207 / 293 / 0 |
+| 131 | 241 / 259 / 0 | 190 / 310 / 0 | 194 / 306 / 0 |
+| 137 | 178 / 322 / 0 | 207 / 293 / 0 | 201 / 299 / 0 |
+| 139 | 192 / 308 / 0 | 225 / 275 / 0 | 197 / 303 / 0 |
+| 149 | 219 / 281 / 0 | 266 / 234 / 0 | 191 / 309 / 0 |
+| 151 | 215 / 285 / 0 | 173 / 327 / 0 | 201 / 299 / 0 |
+| Total | 1894 / 3101 / 5 | 2173 / 2827 / 0 | 1967 / 3033 / 0 |
+
 ## 2027-01-01 — Motion and neural policies replayed on the closed Classic board
 
 Frozen policies trained on the open-doorway board, games 153000000–153000199, strict v2,
-two ghosts, no filter, Node 22.23.5, `a3b9c3f` plus the `transfer` option of
+two ghosts, no filter, Node 22.23.5, `4d6f273` plus the `transfer` option of
 `eval-motion.ts`. Counts are clears / captures / timeouts.
 
 | Player | Games | Open doorway | Closed doorway | Change in clears, points [95% interval] |
@@ -2891,7 +3002,7 @@ fixed. All five A members scored 84/200.
 ```bash
 O=bench-out/closed-motion-20270101; A=bench-out/natural-strict-1798601633/full
 node node_modules/vite-node/dist/cli.mjs scripts/eval-motion.ts -- \
-  $A bench-out/motion-1798662819/250000 153000000 200 transfer > $O/linear.jsonl
+  $A bench-out/motion-1798662819/250000 153000000 200 --transfer > $O/linear.jsonl
 # neural rows: the loop in experiments/neural-20261230/README.md with out=$O
 node scripts/compare-motion.mjs $O/linear.jsonl $O/neural-*/rows.jsonl
 ```

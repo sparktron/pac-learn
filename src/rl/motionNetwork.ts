@@ -9,7 +9,8 @@ const OUTPUT = INPUT * WIDTH;
 const SIZE = OUTPUT + WIDTH + 1;
 export const networkConfig = {
   format: 'motion-q-v1', features: 12, inputs: INPUT, hidden: WIDTH, activation: 'relu',
-  optimizer: 'adam', rate: 0.001, gamma: 0.997, rewardScale: 0.01,
+  // Closed Classic, 5 x 200 games: 387 clears vs 88 at the original 0.001.
+  optimizer: 'adam', rate: 0.00025, gamma: 0.997, rewardScale: 0.01,
   batch: 8, replay: 16384, warmup: 512, updateEvery: 4, targetEvery: 2000,
 } as const;
 
@@ -31,9 +32,12 @@ export class MotionNetwork {
   private v = new Float64Array(SIZE);
   private updates = 0;
 
-  constructor(seed: number) {
+  // zeroOutput gives every move the same initial score. It gained 5.4 points on
+  // the five development seeds but lost 5.6 [-14.4, 1.7] on ten fresh ones
+  // (experiments/motion-validation), so random output stays the default.
+  constructor(seed: number, zeroOutput = false) {
     const rng = new SeededRng(seed ^ 0x12345);
-    for (let i = 0; i < SIZE - 1; i++) {
+    for (let i = 0; i < (zeroOutput ? OUTPUT : SIZE - 1); i++) {
       this.weights[i] = (2 * rng.next() - 1) * Math.sqrt(6 / (i < OUTPUT ? INPUT : WIDTH));
     }
     this.sync();
@@ -74,7 +78,9 @@ export class MotionNetwork {
     return ties.length === 1 ? ties[0] : ties[rng.int(ties.length)];
   }
 
-  train(batch: Experience[]) {
+  train(batch: Experience[], rate: number = networkConfig.rate, gamma: number = networkConfig.gamma) {
+    if (!(gamma >= 0 && gamma <= 1)) throw new Error('Invalid discount');
+    if (!(rate > 0 && Number.isFinite(rate))) throw new Error('Invalid Adam rate');
     if (!batch.length) throw new Error('Empty batch');
     const g = this.gradient;
     g.fill(0);
@@ -83,7 +89,7 @@ export class MotionNetwork {
       let future = next.length ? -Infinity : 0;
       for (const x of next) future = Math.max(future, this.forward(x, this.target));
       // Online forward last so the hidden activations belong to the sampled move.
-      const delta = this.score(input) - (networkConfig.rewardScale * reward + networkConfig.gamma * future);
+      const delta = this.score(input) - (networkConfig.rewardScale * reward + gamma * future);
       squared += delta * delta;
       g[SIZE - 1] += delta;
       for (let i = 0; i < WIDTH; i++) {
@@ -100,7 +106,7 @@ export class MotionNetwork {
       const d = g[i] / batch.length;
       this.m[i] = 0.9 * this.m[i] + 0.1 * d;
       this.v[i] = 0.999 * this.v[i] + 0.001 * d * d;
-      this.weights[i] -= networkConfig.rate * this.m[i] * mScale / (Math.sqrt(this.v[i] * vScale) + 1e-8);
+      this.weights[i] -= rate * this.m[i] * mScale / (Math.sqrt(this.v[i] * vScale) + 1e-8);
     }
     return squared / batch.length;
   }
